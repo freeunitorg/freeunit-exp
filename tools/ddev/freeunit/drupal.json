@@ -1,0 +1,120 @@
+#ddev-generated
+# FreeUnit configuration for Drupal 10, 11 and 12, used by the DDEV add-on.
+#
+# .ddev/freeunit/start.sh drops the lines that start with "#" and replaces
+# @DOCROOT@ and @PHP_VERSION@ before FreeUnit loads the file.  To keep your
+# own changes, remove the "#ddev-generated" line above; then "ddev add-on get"
+# leaves the file alone.  Apply a change with "ddev freeunit reload".
+#
+# The route order matters: deny first, PHP entry points next, static files
+# last.  See source/howto/drupal.rst in freeunitorg/docs.  Unlike that
+# page, the file-type rules here ignore case, because on macOS the project
+# may sit on a case-insensitive file system: /sites/default/settings.PHP
+# must not reach the static share.
+{
+    "settings": {
+        "http": {
+            "max_body_size": 134217728
+        }
+    },
+
+    "listeners": {
+        "*:8080": {
+            "pass": "routes/drupal",
+            "forwarded": {
+                "client_ip": "X-Forwarded-For",
+                "protocol": "X-Forwarded-Proto",
+                "source": [
+                    "127.0.0.1",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16"
+                ]
+            }
+        }
+    },
+
+    "routes": {
+        "drupal": [
+            {
+                "match": {
+                    "uri": [
+                        "!*/.well-known/*",
+                        "*/.*",
+                        "/vendor/*",
+                        "/sites/*/settings*.php",
+                        "/sites/*/private/*",
+                        "/sites/*/files/private/*",
+                        "~(?i)\\.(engine|inc|install|make|module|po|profile|sh|theme|tpl|twig|xtmpl|ya?ml|[^/.]*sql|bak|orig|save|swo|swp)$",
+                        "*~",
+                        "~(?i)/(composer\\.(json|lock)|package(-lock)?\\.json|yarn\\.lock|web\\.config)$",
+                        "~/(Entries[^/]*|Repository|Root|Tag|Template)$"
+                    ]
+                },
+                "action": {
+                    "return": 404
+                }
+            },
+            {
+                "match": {
+                    "uri": [
+                        "/index.php",
+                        "/index.php/*",
+                        "/update.php",
+                        "/update.php/*",
+                        "/core/install.php",
+                        "/core/install.php/*",
+                        "/core/rebuild.php",
+                        "~^/core/modules/system/tests/https?\\.php"
+                    ]
+                },
+                "action": {
+                    "pass": "applications/drupal/direct"
+                }
+            },
+            {
+                "match": {
+                    "uri": "~(?i)\\.php(/|$)"
+                },
+                "action": {
+                    "return": 404
+                }
+            },
+            {
+                "action": {
+                    "share": "@DOCROOT@$uri",
+                    "fallback": {
+                        "pass": "applications/drupal/index"
+                    }
+                }
+            }
+        ]
+    },
+
+    "applications": {
+        "drupal": {
+            "type": "php",
+            "processes": {
+                "max": 8,
+                "spare": 1,
+                "idle_timeout": 60
+            },
+            "options": {
+                "file": "/etc/php/@PHP_VERSION@/fpm/php.ini"
+            },
+            "environment": {
+                "PHP_INI_SCAN_DIR": "/etc/php/@PHP_VERSION@/fpm/conf.d",
+                "IS_DDEV_PROJECT": "true"
+            },
+            "targets": {
+                "direct": {
+                    "root": "@DOCROOT@/"
+                },
+                "index": {
+                    "root": "@DOCROOT@/",
+                    "script": "index.php"
+                }
+            }
+        }
+    }
+}

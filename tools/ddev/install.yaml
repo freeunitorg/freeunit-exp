@@ -1,0 +1,48 @@
+# DDEV add-on: FreeUnit serves the project instead of nginx + php-fpm.
+# Format: https://docs.ddev.com/en/stable/users/extend/additional-services/
+name: freeunit
+
+pre_install_actions:
+  - |
+    #ddev-description:Checking the PHP version
+    case "${DDEV_PHP_VERSION}" in
+      5.*|7.*|8.0)
+        echo "The FreeUnit add-on needs PHP 8.1 or later; this project uses ${DDEV_PHP_VERSION}."
+        echo "Run 'ddev config --php-version=8.5' and try again."
+        exit 2
+        ;;
+    esac
+  - |
+    #ddev-description:Checking for another web server add-on
+    if [ -f "${DDEV_APPROOT}/.ddev/config.frankenphp.yaml" ]; then
+      echo "The FrankenPHP add-on also replaces the web server."
+      echo "Remove it first: ddev add-on remove frankenphp"
+      exit 2
+    fi
+  - |
+    #ddev-description:Checking the project type
+    case "${DDEV_PROJECT_TYPE}" in
+      drupal|drupal1[0-9]) ;;
+      *)
+        echo "Note: .ddev/freeunit/drupal.json is written for Drupal 10 and later;"
+        echo "this project type is ${DDEV_PROJECT_TYPE}. Edit the routes for your application."
+        ;;
+    esac
+
+project_files:
+  - config.freeunit.yaml
+  - docker-compose.freeunit.yaml
+  - web-build/prepend.Dockerfile.freeunit
+  - web-build/Dockerfile.freeunit
+  - freeunit/start.sh
+  - freeunit/drupal.json
+  - commands/web/freeunit
+
+# generic webserver_type, web_extra_exposed_ports, and "ddev xdebug"
+# restarting web_extra_daemons for a generic web server.
+ddev_version_constraint: '>= v1.25.0'
+
+post_install_actions:
+  - |
+    #ddev-description:Next step
+    echo "Run 'ddev restart'. The first start builds FreeUnit into the web image."
