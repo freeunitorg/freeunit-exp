@@ -1,0 +1,44 @@
+#ddev-generated
+# Build stage for the FreeUnit add-on.  DDEV puts prepend.Dockerfile.* in
+# front of the web image stage, so this stage starts from the same
+# ddev-webserver image and builds unitd and the PHP module against the PHP
+# that the project uses (php_version in .ddev/config.yaml).  Docker caches
+# the stage, so it builds again only when the PHP version, the FreeUnit
+# version or the DDEV image changes.
+FROM $BASE_IMAGE AS freeunit-build
+ARG DDEV_PHP_VERSION
+ARG FREEUNIT_VERSION=1.37.3
+USER root
+SHELL ["/bin/bash", "-c"]
+RUN <<EOT
+set -eu -o pipefail
+apt-get update || true
+DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::="--force-confold" \
+    --no-install-recommends --no-install-suggests \
+    build-essential libpcre2-dev \
+    "php${DDEV_PHP_VERSION}-dev" "libphp${DDEV_PHP_VERSION}-embed"
+
+mkdir -p /usr/src/freeunit
+cd /usr/src/freeunit
+curl -fsSL --retry 3 \
+    "https://github.com/freeunitorg/freeunit/archive/refs/tags/${FREEUNIT_VERSION}.tar.gz" \
+    | tar -xz --strip-components=1
+
+./configure \
+    --prefix=/usr/local \
+    --modulesdir=/usr/local/lib/freeunit/modules \
+    --statedir=/tmp/freeunit/state \
+    --runstatedir=/tmp/freeunit/run \
+    --control=unix:/tmp/freeunit/run/control.sock \
+    --pid=/tmp/freeunit/run/unit.pid \
+    --logdir=/tmp/freeunit \
+    --log=/tmp/freeunit/unit.log \
+    --tmpdir=/tmp
+./configure php --module=php \
+    --config="php-config${DDEV_PHP_VERSION}" --lib-path=/usr/lib
+make -j"$(nproc)" unitd php
+
+install -D -m 755 build/sbin/unitd /out/usr/local/sbin/unitd
+install -D -m 644 build/lib/unit/modules/php.unit.so \
+    /out/usr/local/lib/freeunit/modules/php.unit.so
+EOT

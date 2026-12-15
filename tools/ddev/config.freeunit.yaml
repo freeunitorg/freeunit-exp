@@ -1,0 +1,18 @@
+#ddev-generated
+# FreeUnit serves the site instead of nginx + php-fpm.  They stay installed
+# in the web image, but DDEV does not start them with webserver_type generic.
+# Remove the add-on ("ddev add-on remove freeunit") to switch back.
+webserver_type: generic
+web_extra_daemons:
+  - name: freeunit
+    command: bash /mnt/ddev_config/freeunit/start.sh
+    directory: /var/www/html
+web_extra_exposed_ports:
+  - name: freeunit
+    container_port: 8080
+    http_port: 80
+    https_port: 443
+# The PHP embed SAPI that FreeUnit's PHP module loads, from the same
+# deb.sury.org build as the PHP that DDEV ships in the web image.
+webimage_extra_packages:
+  - libphp${DDEV_PHP_VERSION}-embed

@@ -1,0 +1,9 @@
+#ddev-generated
+# Passes the FreeUnit release to build into the web image.  To change it:
+#   ddev dotenv set .ddev/.env.freeunit --freeunit-version=1.37.3
+#   ddev restart
+services:
+  web:
+    build:
+      args:
+        FREEUNIT_VERSION: ${FREEUNIT_VERSION:-1.37.3}
