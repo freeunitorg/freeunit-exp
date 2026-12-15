@@ -7,6 +7,7 @@ should be considered experimental.
 * [`setup-unit`](#setup-unit)
 * [`unitc`](#unitc)
 * [`unitctl`](#unitctl)
+* [`ddev`](#ddev)
 
 ---
 
@@ -114,5 +115,14 @@ This project provides a Rust SDK interface to the
 [FreeUnit](https://github.com/freeunitorg/freeunit)
 control API
 and a CLI (`unitctl`) that exposes the functionality provided by the SDK.
+
+---
+
+## ddev
+
+### A DDEV add-on that serves a Drupal site with FreeUnit
+
+FreeUnit replaces nginx and php-fpm in the DDEV web container. See
+[ddev/README.md](ddev/README.md).
 
 ---

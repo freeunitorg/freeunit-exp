@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#ddev-generated
+## Description: Talk to FreeUnit in the web container (reload, restart, status, config, log)
+## Usage: freeunit [reload|restart|status|config|log|version]
+## Example: "ddev freeunit reload" applies .ddev/freeunit/drupal.json without a restart
+## Example: "ddev freeunit restart" restarts the PHP processes, for example after a php.ini change
+## Example: "ddev freeunit config" shows the configuration that FreeUnit runs
+
+set -eu -o pipefail
+
+SOCK=/tmp/freeunit/run/control.sock
+
+api() {
+    # $1 method, $2 path, rest: extra curl arguments
+    local method=$1 path=$2
+    shift 2
+    if [ ! -S "${SOCK}" ]; then
+        echo "FreeUnit is not running: no control socket at ${SOCK}." >&2
+        echo "Check 'ddev logs' and run 'ddev restart'." >&2
+        exit 1
+    fi
+    curl -sS --fail-with-body -X "${method}" --unix-socket "${SOCK}" \
+        "http://localhost${path}" "$@"
+    echo
+}
+
+case "${1:-status}" in
+    reload)
+        bash /mnt/ddev_config/freeunit/start.sh --render \
+            | api PUT /config --data-binary @-
+        ;;
+    restart)
+        api GET /control/applications/drupal/restart
+        ;;
+    status)
+        api GET /status
+        ;;
+    config)
+        api GET /config
+        ;;
+    log)
+        tail -n "${2:-100}" /tmp/freeunit/unit.log
+        ;;
+    version)
+        /usr/local/sbin/unitd --version 2>&1 | head -n 1
+        ;;
+    *)
+        echo "Usage: ddev freeunit [reload|restart|status|config|log [lines]|version]" >&2
+        exit 2
+        ;;
+esac

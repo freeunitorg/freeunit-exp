@@ -1,0 +1,13 @@
+#ddev-generated
+# Copies FreeUnit from the build stage in prepend.Dockerfile.freeunit into
+# the web image.  libphpX.Y-embed comes from webimage_extra_packages in
+# config.freeunit.yaml.
+COPY --from=freeunit-build /out/ /
+RUN <<EOT
+set -eu -o pipefail
+if ldd /usr/local/lib/freeunit/modules/php.unit.so | grep 'not found'; then
+    echo "FreeUnit: the PHP module cannot find its libraries" >&2
+    exit 1
+fi
+/usr/local/sbin/unitd --version
+EOT
