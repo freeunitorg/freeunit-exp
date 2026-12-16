@@ -1,0 +1,168 @@
+{
+  "config": {
+    "listeners": {
+      "*:8080": {
+        "pass": "routes",
+        "backlog": 511,
+        "forwarded": {
+          "client_ip": "X-Forwarded-For",
+          "source": [
+            "10.0.0.0/8",
+            "192.168.0.0/16"
+          ],
+          "recursive": true
+        }
+      },
+      "[::]:8080": {
+        "pass": "routes",
+        "forwarded": {
+          "client_ip": "X-Forwarded-For",
+          "source": [
+            "10.0.0.0/8",
+            "192.168.0.0/16"
+          ],
+          "recursive": true
+        }
+      }
+    },
+    "routes": [
+      {
+        "match": {
+          "uri": [
+            "~(?i)\\.(env|ini)$",
+            "/private/*"
+          ]
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": "/old-page"
+        },
+        "action": {
+          "return": 301,
+          "location": "https://example.com/new-page",
+          "response_headers": {
+            "X-Frame-Options": "SAMEORIGIN"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "/health"
+        },
+        "action": {
+          "return": 204,
+          "response_headers": {
+            "X-Frame-Options": "SAMEORIGIN"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "/static/*"
+        },
+        "action": {
+          "share": "/srv/app/web$uri",
+          "response_headers": {
+            "Cache-Control": "max-age=604800",
+            "X-Static": "yes"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "~^/(index|app)\\.php(/|$)"
+        },
+        "action": {
+          "pass": "applications/drupal/direct",
+          "response_headers": {
+            "X-Frame-Options": "SAMEORIGIN"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "/downloads/*"
+        },
+        "action": {
+          "share": "/srv/app/web$uri",
+          "response_headers": {
+            "X-Frame-Options": "SAMEORIGIN"
+          }
+        }
+      },
+      {
+        "action": {
+          "share": "/srv/app/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/app"
+          },
+          "response_headers": {
+            "X-Frame-Options": "SAMEORIGIN"
+          }
+        }
+      }
+    ],
+    "applications": {
+      "drupal": {
+        "type": "php",
+        "processes": {
+          "max": 12,
+          "spare": 0,
+          "idle_timeout": 30
+        },
+        "targets": {
+          "direct": {
+            "root": "/srv/app/web/"
+          },
+          "app": {
+            "root": "/srv/app/web/",
+            "script": "app.php"
+          }
+        },
+        "limits": {
+          "requests": 500,
+          "timeout": 120
+        },
+        "options": {
+          "admin": {
+            "memory_limit": "256M",
+            "display_errors": "0"
+          },
+          "user": {
+            "max_execution_time": "60",
+            "short_open_tag": "1"
+          }
+        },
+        "environment": {
+          "APP_ENV": "production",
+          "APP_REGION": "eu"
+        },
+        "working_directory": "/srv/app"
+      }
+    },
+    "settings": {
+      "http": {
+        "server_version": false,
+        "max_body_size": 67108864,
+        "header_read_timeout": 60,
+        "body_read_timeout": 45,
+        "send_timeout": 20,
+        "idle_timeout": 75,
+        "large_header_buffers": 8,
+        "large_header_buffer_size": 16384,
+        "body_buffer_size": 131072,
+        "body_temp_path": "/var/cache/app/body"
+      }
+    },
+    "access_log": "/var/log/app/access.log"
+  },
+  "notConverted": [
+    "rules.conf:13: keepalive_timeout 75s 60s;",
+    "rules.conf:51: fastcgi_param APP_ENV production;",
+    "rules-pool.conf:13: php_admin_value[opcache.memory_consumption] = 256"
+  ]
+}

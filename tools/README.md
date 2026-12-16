@@ -8,6 +8,7 @@ should be considered experimental.
 * [`unitc`](#unitc)
 * [`unitctl`](#unitctl)
 * [`ddev`](#ddev)
+* [`migrate`](#migrate)
 
 ---
 
@@ -124,5 +125,15 @@ and a CLI (`unitctl`) that exposes the functionality provided by the SDK.
 
 FreeUnit replaces nginx and php-fpm in the DDEV web container. See
 [ddev/README.md](ddev/README.md).
+
+---
+
+## migrate
+
+### Convert an nginx server block and a php-fpm pool to a FreeUnit config
+
+`nginx2freeunit` writes a FreeUnit JSON config and lists every directive it
+did not convert, with its line number. The same code runs in a browser page.
+See [migrate/README.md](migrate/README.md).
 
 ---

@@ -1,0 +1,183 @@
+{
+  "config": {
+    "listeners": {
+      "*:80": {
+        "pass": "routes"
+      }
+    },
+    "routes": [
+      {
+        "match": {
+          "uri": [
+            "!*/.well-known/*",
+            "/vendor/*",
+            "/core/profiles/demo_umami/modules/demo_umami_content/default_content/*",
+            "*.engine",
+            "*.inc",
+            "*.install",
+            "*.make",
+            "*.module",
+            "*.po",
+            "*.profile",
+            "*.sh",
+            "*.theme",
+            "*.tpl",
+            "*.twig",
+            "*.xtmpl",
+            "*.yml",
+            "*/.*",
+            "*/Entries*",
+            "*/Repository",
+            "*/Root",
+            "*/Tag",
+            "*/Template",
+            "*/composer.json",
+            "*/composer.lock",
+            "*/web.config",
+            "*sql",
+            "*.bak",
+            "*.orig",
+            "*.save",
+            "*.swo",
+            "*.swp",
+            "*~"
+          ]
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": [
+            "/core/authorize.php",
+            "/core/core.api.php",
+            "/core/globals.api.php",
+            "/core/install.php",
+            "/core/modules/statistics/statistics.php",
+            "~^/core/modules/system/tests/https?\\.php",
+            "/core/rebuild.php",
+            "/index.php",
+            "/index.php/*",
+            "/update.php",
+            "/update.php/*"
+          ]
+        },
+        "action": {
+          "pass": "applications/drupal/direct"
+        }
+      },
+      {
+        "match": {
+          "uri": [
+            "!/index.php",
+            "!/index.php/*",
+            "*.php"
+          ]
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": [
+            "/favicon.ico",
+            "/robots.txt"
+          ]
+        },
+        "action": {
+          "share": "/app/web$uri"
+        }
+      },
+      {
+        "match": {
+          "uri": "~(?i)\\.(css|gif|ico|jpeg|jpg|js|png|svg|webp|woff|woff2)$"
+        },
+        "action": {
+          "share": "/app/web$uri",
+          "response_headers": {
+            "Expires": "Thu, 31 Dec 2037 23:55:55 GMT",
+            "Cache-Control": "max-age=315360000"
+          }
+        }
+      },
+      {
+        "action": {
+          "share": "/app/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          }
+        }
+      }
+    ],
+    "applications": {
+      "drupal": {
+        "type": "php",
+        "processes": 20,
+        "targets": {
+          "direct": {
+            "root": "/app/web/"
+          },
+          "index": {
+            "root": "/app/web/",
+            "script": "index.php"
+          }
+        },
+        "limits": {
+          "requests": 10000,
+          "timeout": 30
+        }
+      }
+    },
+    "settings": {
+      "http": {
+        "server_version": false,
+        "max_body_size": 8388608,
+        "header_read_timeout": 30,
+        "body_read_timeout": 30,
+        "send_timeout": 30,
+        "idle_timeout": 60
+      }
+    }
+  },
+  "notConverted": [
+    "nginx.conf:7: index index.php;",
+    "nginx.conf:14: keepalive_requests 10000;",
+    "nginx.conf:18: log_not_found off;",
+    "nginx.conf:18: access_log off;",
+    "nginx.conf:19: log_not_found off;",
+    "nginx.conf:19: access_log off;",
+    "nginx.conf:22: log_not_found off;",
+    "nginx.conf:34: fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;",
+    "nginx.conf:35: fastcgi_param QUERY_STRING $query_string;",
+    "nginx.conf:36: fastcgi_param REQUEST_METHOD $request_method;",
+    "nginx.conf:37: fastcgi_param CONTENT_TYPE $content_type;",
+    "nginx.conf:38: fastcgi_param CONTENT_LENGTH $content_length;",
+    "nginx.conf:39: fastcgi_param SCRIPT_NAME $fastcgi_script_name;",
+    "nginx.conf:40: fastcgi_param REQUEST_URI $request_uri;",
+    "nginx.conf:41: fastcgi_param DOCUMENT_URI $document_uri;",
+    "nginx.conf:42: fastcgi_param DOCUMENT_ROOT $document_root;",
+    "nginx.conf:43: fastcgi_param SERVER_PROTOCOL $server_protocol;",
+    "nginx.conf:44: fastcgi_param REQUEST_SCHEME $scheme;",
+    "nginx.conf:45: fastcgi_param HTTPS $https if_not_empty;",
+    "nginx.conf:46: fastcgi_param GATEWAY_INTERFACE CGI/1.1;",
+    "nginx.conf:47: fastcgi_param SERVER_SOFTWARE nginx;",
+    "nginx.conf:48: fastcgi_param REMOTE_ADDR $remote_addr;",
+    "nginx.conf:49: fastcgi_param REMOTE_PORT $remote_port;",
+    "nginx.conf:50: fastcgi_param SERVER_ADDR $server_addr;",
+    "nginx.conf:51: fastcgi_param SERVER_PORT $server_port;",
+    "nginx.conf:52: fastcgi_param SERVER_NAME $server_name;",
+    "nginx.conf:54: fastcgi_send_timeout 30s;",
+    "nginx.conf:55: fastcgi_connect_timeout 5s;",
+    "php-fpm.conf:2: daemonize = no",
+    "php-fpm.conf:3: error_log = /proc/self/fd/2",
+    "php-fpm.conf:6: user = www-data",
+    "php-fpm.conf:7: group = www-data",
+    "php-fpm.conf:8: listen = 127.0.0.1:9000",
+    "php-fpm.conf:12: listen.backlog = 1024",
+    "php-fpm.conf:14: security.limit_extensions = .php",
+    "php-fpm.conf:15: clear_env = no",
+    "php-fpm.conf:16: catch_workers_output = yes"
+  ]
+}
