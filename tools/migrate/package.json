@@ -1,0 +1,19 @@
+{
+  "name": "nginx2freeunit",
+  "version": "0.1.0",
+  "description": "Convert an nginx server block and a php-fpm pool to a FreeUnit JSON config",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "nginx2freeunit": "bin/nginx2freeunit.mjs"
+  },
+  "exports": "./src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "sync-web": "node scripts/sync-web.mjs"
+  }
+}

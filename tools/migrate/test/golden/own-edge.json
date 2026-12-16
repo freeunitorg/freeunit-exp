@@ -1,0 +1,65 @@
+{
+  "config": {
+    "listeners": {
+      "*:8081": {
+        "pass": "routes"
+      }
+    },
+    "routes": [
+      {
+        "match": {
+          "uri": "/admin/*"
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": "~\\.php$"
+        },
+        "action": {
+          "pass": "applications/drupal/direct"
+        }
+      },
+      {
+        "action": {
+          "share": "/path/to/docroot$uri"
+        }
+      }
+    ],
+    "applications": {
+      "drupal": {
+        "type": "php",
+        "targets": {
+          "direct": {
+            "root": "/path/to/docroot/"
+          }
+        }
+      }
+    }
+  },
+  "notConverted": [
+    "edge.conf:3: worker_processes auto;",
+    "edge.conf:5: server { ... }",
+    "edge.conf:6: listen unix:/run/site.sock;",
+    "edge.conf:8: client_max_body_size 0;",
+    "edge.conf:9: gzip on;",
+    "edge.conf:10: access_log /var/log/site.log main;",
+    "edge.conf:12: location /files/ { ... }",
+    "edge.conf:13: alias /data/files/;",
+    "edge.conf:16: location = /ping { ... }",
+    "edge.conf:17: return 200 pong;",
+    "edge.conf:21: allow 10.0.0.0/8;",
+    "edge.conf:27: fastcgi_read_timeout 30s;",
+    "edge.conf:30: location / { ... }",
+    "edge.conf:31: try_files $uri $uri.html /index.php?q=$uri&$args;",
+    "edge.conf:35: server { ... }",
+    "edge-pool.conf:3: include = /etc/php/fpm/pool.d/*.conf",
+    "edge-pool.conf:8: pm.min_spare_servers = 5",
+    "edge-pool.conf:9: php_flag[display_errors] = maybe",
+    "edge-pool.conf:10: env[PATH] = $PATH",
+    "edge-pool.conf:11: request_terminate_timeout = 60s",
+    "edge-pool.conf:13: [second]"
+  ]
+}
