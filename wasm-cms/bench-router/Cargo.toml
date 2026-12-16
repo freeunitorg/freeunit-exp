@@ -1,0 +1,18 @@
+[package]
+name = "bench-router"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Path matching benchmark component for FreeUnit router route selection"
+license = "Apache-2.0"
+
+[dependencies]
+wasi = "0.14.7"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
