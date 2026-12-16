@@ -1,0 +1,232 @@
+{
+  "config": {
+    "listeners": {
+      "*:80": {
+        "pass": "routes"
+      }
+    },
+    "routes": [
+      {
+        "match": {
+          "uri": [
+            "!*/.well-known/*",
+            "/vendor/*",
+            "/core/profiles/demo_umami/modules/demo_umami_content/default_content/*",
+            "*.engine",
+            "*.inc",
+            "*.install",
+            "*.make",
+            "*.module",
+            "*.po",
+            "*.profile",
+            "*.sh",
+            "*.theme",
+            "*.tpl",
+            "*.twig",
+            "*.xtmpl",
+            "*.yml",
+            "*/.*",
+            "*/Entries*",
+            "*/Repository",
+            "*/Root",
+            "*/Tag",
+            "*/Template",
+            "*/composer.json",
+            "*/composer.lock",
+            "*/web.config",
+            "*sql",
+            "*.bak",
+            "*.orig",
+            "*.save",
+            "*.swo",
+            "*.swp",
+            "*~"
+          ]
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": [
+            "~(?i)^/sites/[^/]+/files/.*\\.php(/|$)",
+            "~\\.(?:engine|inc|install|make|module|profile|po|sh|[^/]*sql|theme|twig|tpl(?:\\.php)?|xtmpl|yml)(?:~|\\.sw[op]|\\.bak|\\.orig|\\.save)?$|/(?:Entries[^/]*|Repository|Root|Tag|Template|composer\\.(?:json|lock)|web\\.config|yarn\\.lock|package\\.json)$|/#[^/]*#$|\\.php(?:~|\\.sw[op]|\\.bak|\\.orig|\\.save)$",
+            "~(?i)/\\.(?!well-known\\/)",
+            "~(?i)(?:\\.(?:bak|conf|dist|fla|in[ci]|log|psd|sh|sql|sw[op])|~)$"
+          ]
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": [
+            "/core/authorize.php",
+            "/core/core.api.php",
+            "/core/globals.api.php",
+            "/core/install.php",
+            "/core/modules/statistics/statistics.php",
+            "~^/core/modules/system/tests/https?\\.php",
+            "/core/rebuild.php",
+            "/index.php",
+            "/index.php/*",
+            "/update.php",
+            "/update.php/*"
+          ]
+        },
+        "action": {
+          "pass": "applications/drupal/direct"
+        }
+      },
+      {
+        "match": {
+          "uri": [
+            "!/index.php",
+            "!/index.php/*",
+            "*.php"
+          ]
+        },
+        "action": {
+          "return": 404
+        }
+      },
+      {
+        "match": {
+          "uri": "/favicon.ico"
+        },
+        "action": {
+          "share": "/var/www/html/web$uri"
+        }
+      },
+      {
+        "match": {
+          "uri": "/system/files/*"
+        },
+        "action": {
+          "share": "/var/www/html/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          },
+          "response_headers": {
+            "Cache-Control": "max-age=2592000"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "~^/sites/.*/files/styles/"
+        },
+        "action": {
+          "share": "/var/www/html/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "~(?i)\\.(jpg|jpeg|gif|png|ico|cur|gz|svg|svgz|mp4|ogg|ogv|webm|webp|htc)$"
+        },
+        "action": {
+          "share": "/var/www/html/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          },
+          "response_headers": {
+            "Expires": "Thu, 31 Dec 2037 23:55:55 GMT",
+            "Cache-Control": "max-age=315360000"
+          }
+        }
+      },
+      {
+        "match": {
+          "uri": "~(?i)\\.(js|css)$"
+        },
+        "action": {
+          "share": "/var/www/html/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          },
+          "response_headers": {
+            "Cache-Control": "no-cache"
+          }
+        }
+      },
+      {
+        "action": {
+          "share": "/var/www/html/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          }
+        }
+      }
+    ],
+    "applications": {
+      "drupal": {
+        "type": "php",
+        "processes": {
+          "max": 8,
+          "spare": 2
+        },
+        "targets": {
+          "direct": {
+            "root": "/var/www/html/web/"
+          },
+          "index": {
+            "root": "/var/www/html/web/",
+            "script": "index.php"
+          }
+        },
+        "limits": {
+          "requests": 200,
+          "timeout": 600
+        }
+      }
+    },
+    "access_log": "/var/log/nginx/access.log"
+  },
+  "notConverted": [
+    "nginx-site-drupal11.conf:12: listen 443 ssl default_server;",
+    "nginx-site-drupal11.conf:16: ssl_certificate /etc/ssl/certs/master.crt;",
+    "nginx-site-drupal11.conf:17: ssl_certificate_key /etc/ssl/certs/master.key;",
+    "nginx-site-drupal11.conf:19: include /etc/nginx/monitoring.conf;",
+    "nginx-site-drupal11.conf:21: index index.php index.htm index.html;",
+    "nginx-site-drupal11.conf:24: sendfile off;",
+    "nginx-site-drupal11.conf:25: error_log /dev/stdout info;",
+    "nginx-site-drupal11.conf:29: absolute_redirect off;",
+    "nginx-site-drupal11.conf:30: try_files $uri $uri/ /index.php?$query_string;",
+    "nginx-site-drupal11.conf:34: access_log off;",
+    "nginx-site-drupal11.conf:35: log_not_found off;",
+    "nginx-site-drupal11.conf:81: if (!-f $document_root$fastcgi_script_name) { ... }",
+    "nginx-site-drupal11.conf:84: fastcgi_param PATH_INFO $fastcgi_path_info;",
+    "nginx-site-drupal11.conf:86: fastcgi_buffers 16 32k;",
+    "nginx-site-drupal11.conf:87: fastcgi_buffer_size 64k;",
+    "nginx-site-drupal11.conf:88: fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;",
+    "nginx-site-drupal11.conf:89: fastcgi_param SCRIPT_NAME $fastcgi_script_name;",
+    "nginx-site-drupal11.conf:91: include fastcgi_params;",
+    "nginx-site-drupal11.conf:92: fastcgi_intercept_errors off;",
+    "nginx-site-drupal11.conf:95: fastcgi_param SERVER_NAME $host;",
+    "nginx-site-drupal11.conf:96: fastcgi_param HTTPS $fcgi_https;",
+    "nginx-site-drupal11.conf:98: fastcgi_pass_header X-Accel-Buffering;",
+    "nginx-site-drupal11.conf:99: fastcgi_pass_header X-Accel-Charset;",
+    "nginx-site-drupal11.conf:100: fastcgi_pass_header X-Accel-Expires;",
+    "nginx-site-drupal11.conf:101: fastcgi_pass_header X-Accel-Limit-Rate;",
+    "nginx-site-drupal11.conf:102: fastcgi_pass_header X-Accel-Redirect;",
+    "nginx-site-drupal11.conf:112: log_not_found off;",
+    "nginx-site-drupal11.conf:113: access_log off;",
+    "nginx-site-drupal11.conf:122: log_not_found off;",
+    "nginx-site-drupal11.conf:129: log_not_found off;",
+    "nginx-site-drupal11.conf:132: include /mnt/ddev_config/nginx/*.conf;",
+    "nginx-site-drupal11.conf:133: include /etc/nginx/common.d/*.conf;",
+    "www.conf:41: listen = /run/php/php-fpm.sock",
+    "www.conf:55: listen.mode = 0666",
+    "www.conf:132: pm.start_servers = 3",
+    "www.conf:142: pm.max_spare_servers = 4",
+    "www.conf:258: pm.status_path = /phpstatus",
+    "www.conf:432: catch_workers_output = yes",
+    "www.conf:439: decorate_workers_output = no",
+    "www.conf:448: clear_env = no"
+  ]
+}

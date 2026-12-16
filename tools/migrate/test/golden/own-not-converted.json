@@ -1,0 +1,96 @@
+{
+  "config": {
+    "listeners": {
+      "*:80": {
+        "pass": "routes"
+      },
+      "*:8080": {
+        "pass": "routes"
+      }
+    },
+    "routes": [
+      {
+        "match": {
+          "uri": "~\\.php$"
+        },
+        "action": {
+          "pass": "applications/drupal/direct"
+        }
+      },
+      {
+        "match": {
+          "uri": "/api/*"
+        },
+        "action": {
+          "share": "/srv/www$uri"
+        }
+      },
+      {
+        "action": {
+          "share": "/srv/www$uri"
+        }
+      }
+    ],
+    "applications": {
+      "drupal": {
+        "type": "php",
+        "processes": 4,
+        "targets": {
+          "direct": {
+            "root": "/srv/www/"
+          }
+        }
+      }
+    }
+  },
+  "notConverted": [
+    "not-converted.conf:4: log_format main \"$remote_addr $request\";",
+    "not-converted.conf:5: map $uri $is_new { ... }",
+    "not-converted.conf:6: limit_req_zone $binary_remote_addr zone=one:10m rate=1r/s;",
+    "not-converted.conf:7: fastcgi_cache_path /var/cache/fcgi keys_zone=fc:10m;",
+    "not-converted.conf:8: proxy_cache_path /var/cache/proxy keys_zone=pc:10m;",
+    "not-converted.conf:12: listen 443 ssl;",
+    "not-converted.conf:13: listen 8443 quic;",
+    "not-converted.conf:14: listen 8080 http2;",
+    "not-converted.conf:15: http2 on;",
+    "not-converted.conf:16: http3 on;",
+    "not-converted.conf:18: ssl_certificate /etc/ssl/site.crt;",
+    "not-converted.conf:19: ssl_protocols TLSv1.3;",
+    "not-converted.conf:20: include /etc/nginx/extra.conf;",
+    "not-converted.conf:21: sendfile on;",
+    "not-converted.conf:22: open_file_cache max=1000;",
+    "not-converted.conf:23: error_page 404 /404.html;",
+    "not-converted.conf:24: set $flag 1;",
+    "not-converted.conf:25: if ($host = old.example.com) { ... }",
+    "not-converted.conf:26: rewrite ^/old/(.*)$ /new/$1 permanent;",
+    "not-converted.conf:27: auth_basic closed;",
+    "not-converted.conf:28: auth_basic_user_file /etc/nginx/htpasswd;",
+    "not-converted.conf:29: limit_conn addr 10;",
+    "not-converted.conf:32: limit_req zone=one burst=5;",
+    "not-converted.conf:33: proxy_cache pc;",
+    "not-converted.conf:34: log_not_found off;",
+    "not-converted.conf:35: access_log off;",
+    "not-converted.conf:38: location /protected/ { ... }",
+    "not-converted.conf:39: internal;",
+    "not-converted.conf:44: fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;",
+    "not-converted.conf:45: fastcgi_param APP_HOST $host;",
+    "not-converted.conf:46: fastcgi_cache fc;",
+    "not-converted.conf:47: fastcgi_buffers 16 16k;",
+    "not-converted.conf:48: fastcgi_buffer_size 32k;",
+    "not-converted.conf:49: fastcgi_intercept_errors on;",
+    "not-converted.conf:50: fastcgi_pass_header X-Accel-Redirect;",
+    "not-converted-pool.conf:6: listen = 127.0.0.1:9000",
+    "not-converted-pool.conf:7: listen.owner = www-data",
+    "not-converted-pool.conf:8: pm.status_path = /status",
+    "not-converted-pool.conf:9: ping.path = /ping",
+    "not-converted-pool.conf:10: slowlog = /var/log/php-slow.log",
+    "not-converted-pool.conf:11: request_slowlog_timeout = 5s",
+    "not-converted-pool.conf:12: security.limit_extensions = .php",
+    "not-converted-pool.conf:13: chroot = /srv",
+    "not-converted-pool.conf:14: rlimit_files = 4096",
+    "not-converted-pool.conf:15: rlimit_core = 0",
+    "not-converted-pool.conf:16: catch_workers_output = yes",
+    "not-converted-pool.conf:17: pm.start_servers = 2",
+    "not-converted-pool.conf:18: pm.max_spare_servers = 3"
+  ]
+}
