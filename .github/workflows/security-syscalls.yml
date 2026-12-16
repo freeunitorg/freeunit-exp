@@ -1,7 +1,12 @@
 name: "Security (Syscall Drift)"
 
+# Advisory (see continue-on-error below), so a pull request runs it only
+# with the label "ci-full".  A push to master shows a drift one merge late
+# at most, and the weekly run checks the whole tree.
+
 on:
   pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
     paths:
       - configure
       - 'auto/**'
@@ -16,6 +21,8 @@ on:
       - 'src/**'
       - 'test/syscalls/**'
       - '.github/workflows/security-syscalls.yml'
+  schedule:
+    - cron: '7 6 * * 4'
   workflow_dispatch:
 
 permissions:
@@ -32,6 +39,9 @@ concurrency:
 jobs:
   syscalls:
     name: Syscall drift, advisory (${{ matrix.libc }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full')
     runs-on: ubuntu-26.04
     timeout-minutes: 20
 

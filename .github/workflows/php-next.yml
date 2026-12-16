@@ -54,6 +54,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Cancel superseded runs for the same pull request.  Each manual run has
+  # its own group.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   php:
     name: php-${{ matrix.line }}-${{ matrix.ts }}

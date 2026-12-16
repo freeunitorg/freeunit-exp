@@ -13,9 +13,17 @@ name: "Sanitize (ASan+UBSan)"
 # module arguments, and the test files to run under the sanitizer.  The
 # runtime-agnostic teardown coverage (graceful/listener/static) rides the
 # python leg because its drivers need the python module.
+#
+# A pull request runs only the python leg (the job sanitize-smoke).  It has
+# the lifecycle, proxy and TLS teardown tests, which no other job runs in a
+# --debug ASan build.  The php and go legs run with the label "ci-full", on
+# a push to master or pre-*, on the weekly run and on a manual run.  The
+# check name "sanitize (python)" is the same in the two jobs.  The two jobs
+# share their steps and the python leg through YAML anchors.
 
 on:
   pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
     paths:
       - configure
       - version
@@ -52,6 +60,9 @@ on:
       - '.github/workflows/sanitize.yml'
       - '.github/scripts/check-sanitizer-reports.sh'
       - '.github/sanitizer-allowlist.txt'
+  schedule:
+    - cron: '53 4 * * 3'
+  workflow_dispatch:
 
 concurrency:
   # Cancel superseded runs for the same pull request.  Non-PR events fall back
@@ -64,6 +75,12 @@ concurrency:
 jobs:
   sanitize:
     name: "sanitize (${{ matrix.runtime }})"
+    # All legs: each event that is not a pull request, and a pull request
+    # with "ci-full".  A label event of such a pull request runs the job
+    # again: a skip would report success over an older failure.
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full')
     runs-on: ubuntu-26.04
     timeout-minutes: 40
 
@@ -89,7 +106,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runtime: python
+          - &python-leg
+            runtime: python
+            # Set, not left out: sanitize-smoke has only this leg, and its
+            # steps read matrix.experimental.
+            experimental: false
             apt: python3-dev libpython3-dev
             configure: python --config=python3-config
             make: python3
@@ -252,7 +273,7 @@ jobs:
               test/test_go_application.py
               test/test_app_lifecycle.py
 
-    steps:
+    steps: &sanitize-steps
       - uses: actions/checkout@v7
 
       # A stalled mirror must fail the step, not the job. Apt retries 3 times
@@ -476,3 +497,19 @@ jobs:
         run: |
           .github/scripts/check-sanitizer-reports.sh \
             "${TMPDIR:-/tmp}" .github/sanitizer-allowlist.txt
+
+  # The python leg alone, for a pull request without "ci-full".  The steps
+  # and the leg are the ones of the job above.
+  sanitize-smoke:
+    name: "sanitize (${{ matrix.runtime }})"
+    if: >-
+      github.event_name == 'pull_request' &&
+      !contains(github.event.pull_request.labels.*.name, 'ci-full')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *python-leg
+    steps: *sanitize-steps

@@ -2,8 +2,16 @@ name: "Build & Test (macOS)"
 
 on:
   # Optional macOS check: after a merge (a push to master or 1.37 that
-  # touches C paths) or by hand from the Actions tab.  No pull request
-  # waits for a macOS runner.
+  # touches C paths) or by hand from the Actions tab.  A pull request runs
+  # it only with the label "ci-full", so no other pull request waits for a
+  # macOS runner.
+  pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
+    paths:
+      - configure
+      - 'auto/**'
+      - 'src/**'
+      - '.github/workflows/build-test-macos.yml'
   workflow_dispatch:
   push:
     branches:
@@ -16,8 +24,10 @@ on:
       - '.github/workflows/build-test-macos.yml'
 
 concurrency:
-  # Every run gets its own group, so nothing supersedes or cancels another.
-  group: ${{ github.workflow }}-${{ github.run_id }}
+  # Every push and manual run gets its own group, so nothing supersedes or
+  # cancels another.  A new run of a pull request cancels its older run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The C test programs on arm64 macOS, which has 16 KiB pages (issue 595,
@@ -25,6 +35,9 @@ jobs:
   # so that an image change is a deliberate commit.  No modules, no pytest,
   # no sudo.
   c-tests-macos:
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full')
     runs-on: macos-15
     timeout-minutes: 30
 
