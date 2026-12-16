@@ -1,0 +1,25 @@
+name: wasm-cms bench-router
+
+on:
+  pull_request:
+    paths: ['wasm-cms/bench-router/**', '.github/workflows/wasm-cms-bench-router.yml']
+  push:
+    branches: [main]
+    paths: ['wasm-cms/bench-router/**', '.github/workflows/wasm-cms-bench-router.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wasm-cms/bench-router
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustc -V && cargo -V
+      - run: rustup target add wasm32-wasip2
+      - run: cargo build --release --target wasm32-wasip2 --locked
+      - run: sha256sum target/wasm32-wasip2/release/bench_router.wasm
