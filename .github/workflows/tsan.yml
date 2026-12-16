@@ -24,8 +24,15 @@ name: "ThreadSanitizer (C tests)"
 # generator.  setarch is util-linux and needs no privileges;
 # `sysctl vm.mmap_rnd_bits=28` is the alternative and edits the host.
 
+# A pull request runs the job only with the label "ci-full".  A push to
+# master runs it on each C change, and the weekly run on the whole tree.
+# Thus a race shows up on master one merge late at most.  Add "ci-full" to
+# a pull request that changes atomics, locks or thread code.  The label
+# starts a run when you add it.
+
 on:
   pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
     paths:
       - configure
       - 'auto/**'
@@ -40,6 +47,9 @@ on:
       - 'src/**'
       - '.github/workflows/tsan.yml'
       - '.github/scripts/check-test-hooks.sh'
+  schedule:
+    - cron: '11 5 * * 3'
+  workflow_dispatch:
 
 concurrency:
   # Cancel superseded runs for the same pull request.  Non-PR events fall back
@@ -51,6 +61,11 @@ concurrency:
 
 jobs:
   tsan:
+    # A label event of a pull request with "ci-full" runs the job again.
+    # A skip would report success over an older failure.
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full')
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:

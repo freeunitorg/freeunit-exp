@@ -1,0 +1,433 @@
+name: "Lint"
+
+# The fast checks, one workflow with one job for each check.  Before, each
+# check had its own workflow: lint-astgrep.yml, lint-shell.yml,
+# lint-whitespace.yml, layout-check.yml and require-tests.yml.  The job
+# names did not change, so the check names did not change.
+#
+# A label change runs all the jobs again, not only require-tests.  A
+# skipped job reports success, so a skip for a label could make a failed
+# check look green.  All the jobs together take a few minutes.
+#
+# No paths filter: lint-shell and lint-whitespace check files that a
+# filter cannot name.  The layout job skips its C build when the pull
+# request changes only docs.
+
+on:
+  pull_request:
+    types: [ opened, synchronize, reopened, labeled, unlabeled ]
+  push:
+    branches: [ master ]
+    # Release tags, for the version check in check-whitespace.  The other
+    # jobs skip a tag.
+    tags: [ '[0-9]+.[0-9]+.[0-9]+' ]
+  # A merge queue entry runs the checks on the merged result too.
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Cancel superseded runs for the same pull request.  Non-PR events fall back
+  # to the run id, which is unique, so a push is never grouped with another:
+  # Actions keeps only one PENDING run per group and would drop a queued commit
+  # even with cancel-in-progress false, which would break bisectability.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+
+  # Runs on each pull request and on each push to master.  The job fails on
+  # a match that is not in tools/ast-grep/baseline.json, and on a baseline
+  # entry that no match uses any more.  The run on master shows at once when
+  # a merge made the baseline stale.
+  #
+  # A label change runs this job too.  A skipped job reports success, so a
+  # skip for a label could make a failed scan look green.
+  ast-grep:
+    name: "ast-grep baseline"
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      # The snapshot tests and the matched text can change between
+      # ast-grep releases.  Change the version and the baseline together.
+      AST_GREP_VERSION: 0.45.3
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache ast-grep
+        id: cache-ast-grep
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/ast-grep
+          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_VERSION }}
+
+      # install-action has no manifest for ast-grep.  It falls back to
+      # cargo-binstall, which reads a bare version as an exact one.
+      - name: Install ast-grep
+        if: steps.cache-ast-grep.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
+        with:
+          tool: ast-grep@${{ env.AST_GREP_VERSION }}
+
+      - name: Check the ast-grep version
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          version="$("$HOME/.cargo/bin/ast-grep" --version)"
+          echo "$version"
+          test "$version" = "ast-grep $AST_GREP_VERSION"
+
+      - name: Test the rules
+        run: ast-grep test -c tools/ast-grep/sgconfig.yml
+
+      - name: Check for new violations
+        run: |
+          python3 tools/ast-grep/check_baseline_test.py
+          python3 tools/ast-grep/check_baseline.py
+
+  # Runs shellcheck and a parse check on each tracked shell script.  The
+  # script picks the files by their first line, so most of them have no
+  # extension.  Thus there is no paths filter: the check takes about 5 s.
+  # .github/scripts/lint-shell.sh has the rules.  Run it locally with:
+  #   sh .github/scripts/lint-shell.sh \
+  #     "docker run --rm -v $PWD:/mnt -w /mnt koalaman/shellcheck:v0.11.0"
+  shell:
+    name: "shellcheck and parse"
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      # Change the version and fix the new warnings in the same commit.
+      SHELLCHECK_IMAGE: koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pull shellcheck
+        run: docker pull "$SHELLCHECK_IMAGE"
+
+      - name: Test the file selection
+        run: sh .github/scripts/lint-shell-test.sh
+
+      - name: Check the shell scripts
+        run: |
+          command -v dash
+          sh .github/scripts/lint-shell.sh \
+            "docker run --rm -v $PWD:/mnt -w /mnt $SHELLCHECK_IMAGE"
+
+      - name: Check the unitc control-target argv
+        run: ./test/unitc/argv_test.sh
+
+      - name: Check the setup-unit process-owner filter
+        run: ./test/setup-unit/cmd_filter_test.sh
+
+  # Get the repo with the commits(+1) in the series.
+  # Process `git log --check` output to extract just the check errors.
+  # It did not run on merge_group before: the base of the range comes from
+  # the pull_request or push event.
+  check-whitespace:
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Test the commit-check baseline selection
+      run: sh .github/scripts/check-base-test.sh
+
+    - name: git log --check
+      id: check_out
+      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        # After a branch is replaced, its old tip is not an ancestor. Then
+        # only the last commit is checked, so that errors already removed
+        # in the imported history do not fail the job.
+        base=$(sh .github/scripts/check-base.sh "$BASE")
+        if test -n "$base"
+        then
+          range="${base}..HEAD"
+        else
+          # A root commit has no parent; check its additions directly.
+          range="HEAD"
+        fi
+
+        # Run git log before the loop, so that its failure fails the step.
+        # It exits 2 when it finds a whitespace error; the loop reports it.
+        rc=0
+        git log --check --pretty=format:"--- %h %s" ${range} \
+          > "${RUNNER_TEMP}/check.log" || rc=$?
+        if test "${rc}" -ne 0 && test "${rc}" -ne 2
+        then
+          echo "::error::git log ${range} failed with exit status ${rc}."
+          exit 1
+        fi
+
+        log=
+        commit=
+        while read dash etc
+        do
+          case "${dash}" in
+          "---")
+            commit="${etc}"
+            ;;
+          "")
+            ;;
+          *)
+            if test -n "${commit}"
+            then
+              log="${log}\n${commit}"
+              echo ""
+              echo "--- ${commit}"
+            fi
+            commit=
+            log="${log}\n${dash} ${etc}"
+            echo "${dash} ${etc}"
+            ;;
+          esac
+        done < "${RUNNER_TEMP}/check.log"
+
+        if test -n "${log}"
+        then
+          exit 2
+        fi
+
+    # Every file that carries the release version agrees with the version
+    # file, and the generated Dockerfiles are up to date.  It needs no
+    # network.  It runs even when the whitespace check fails, and on every
+    # event: pull requests, pushes to master and release tags.
+    - name: Check the release version sites
+      if: ${{ !cancelled() }}
+      run: sh .github/scripts/check-version.sh
+
+    # The generated files in the tree must match their sources.  The
+    # changelog comes from docs/changes.xml, and every PHP Dockerfile must
+    # carry the ini fragment of the Makefile.  It needs the network only for
+    # the packages.  It runs even when the whitespace check fails.
+    - name: Check the generated files
+      if: ${{ !cancelled() }}
+      run: |
+        sudo sh "$GITHUB_WORKSPACE/.github/scripts/apt-get.sh" update
+        sudo sh "$GITHUB_WORKSPACE/.github/scripts/apt-get.sh" install -y --no-install-recommends xsltproc libxml2-utils
+        make -C docs check
+        make -C pkg/docker check
+
+  # Compares the layout of the shared-memory structs between the base commit
+  # and the head commit.  tools/perf/layout-check.sh builds unitd from both
+  # commits in this one job, with the same compiler, once as is and once with
+  # -DNXT_MMAP_TINY_CHUNK.  Thus the check needs no baseline, and a new runner
+  # image cannot make it drift.  A change to a shared-memory struct, or to a
+  # process-local struct that a module lays out from the installed headers,
+  # fails the job.
+  #
+  # The same job also compares the declarations of the public functions and
+  # callback typedefs (tools/perf/api-signatures.py, from the headers of both
+  # commits) and the structs and enumerators the headers carry
+  # (tools/perf/layout-coverage.py, from the head).  Neither needs a build.
+  #
+  # Each pull request runs the job, with no path filter.  A skipped job
+  # reports success, and a typedef, a build flag or a new header can change
+  # a layout from a file that a filter does not name.  The job takes about
+  # 80 s.  When a pull request changes only docs (*.md and docs/), the job
+  # does not install pahole and does not build.  The other steps still run.
+  layout:
+    name: "shared-memory struct layout"
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full ancestry distinguishes an older ancestor from a retained
+          # non-ancestor after a branch replacement or force-push.
+          fetch-depth: 0
+
+      # A stalled mirror must fail the step, not the job. Apt retries 3 times
+      # and treats 30 s without data as a stall. Later apt commands use this.
+      # Each job writes its own copy: jobs cannot share a step.
+      - name: Bound apt waits
+        run: |
+          echo 'Acquire::Retries "3"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' |
+            sudo tee /etc/apt/apt.conf.d/80-ci-bounds
+
+      # A docs-only change cannot change a layout: no build reads these
+      # files.  Each other change, and each event that is not a pull
+      # request, builds.
+      - name: Find a change that can change a layout
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            # A failed diff fails the step.  An empty list builds.
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            if [ -n "$files" ] &&
+               ! printf '%s\n' "$files" | grep -qvE '\.md$|^docs/'
+            then
+              build=false
+              echo "only docs change: no layout build"
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Install pahole
+        if: steps.scope.outputs.build == 'true'
+        timeout-minutes: 5
+        run: |
+          sudo sh "$GITHUB_WORKSPACE/.github/scripts/apt-get.sh" -y update
+          sudo sh "$GITHUB_WORKSPACE/.github/scripts/apt-get.sh" -y install --no-install-recommends dwarves
+
+      # For a pull request, the base is HEAD^1, not the base.sha of the
+      # event.  The base.sha can be older than the base branch in the test
+      # merge commit.  Then the check would also see the base branch
+      # commits between them.
+      - name: Get the base commit
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          EVENT_BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            event_base=$(git rev-parse HEAD^1)
+          else
+            event_base=$EVENT_BASE
+          fi
+          # The check compares two trees, so a present base that is not an
+          # ancestor, such as the old tip of a replaced branch, is kept.
+          base=$(sh .github/scripts/check-base.sh --tree "$event_base")
+          if [ -z "$base" ]; then
+            # A root has no preceding layout. Still run every coverage,
+            # self-test and declaration check against the available tree.
+            base=$(git rev-parse HEAD)
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Check that the list covers every installed struct
+        run: tools/perf/layout-coverage.py --self-test && tools/perf/layout-coverage.py
+
+      - name: Test the layout comparison
+        run: tools/perf/layout-check.sh --self-test
+
+      - name: Compare the layouts
+        if: steps.scope.outputs.build == 'true'
+        env:
+          CC: gcc
+          BASE: ${{ steps.base.outputs.sha }}
+        run: tools/perf/layout-check.sh "$BASE" HEAD
+
+      # Runs after a failed layout comparison too: the two checks report
+      # different breaks.
+      - name: Check the public declarations
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: tools/perf/api-signatures.py --self-test && tools/perf/api-signatures.py "$BASE" HEAD
+
+  # Runs on each pull request.  A change to production code under src/ must
+  # come with a change under test/ or src/test/.  For now the job only writes
+  # a warning and does not block the merge.  The PR can opt out in two ways.
+  # It can have the "no-test-needed" label.  Or one of its own commits can
+  # have a "No-Test-Reason: <why>" trailer with a value that is not empty.
+  # A label change runs the job again.
+  require-tests:
+    name: "require a test for a src/ change"
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # Not blocking for now: a PR without a test gets a warning, and the
+    # job passes.  An error of the job itself, such as a failed git
+    # command, makes the job fail.  Make the warning blocking when a
+    # release cycle shows how often the opt-out is needed.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # The step reads commits and trees only, so blobs are not fetched.
+          filter: blob:none
+
+      - name: Check the diff has a matching test change
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          if echo "$LABELS" | grep -qi '"no-test-needed"'; then
+            echo "opted out via the 'no-test-needed' label"
+            exit 0
+          fi
+
+          # The PR's own commits start at the merge base with the current
+          # tip of the base branch.  The base.sha of the event can be older
+          # than a master commit that a merge from master brought into the
+          # branch.  Then "base.sha..HEAD" has that master commit, and its
+          # trailer or its files count for the PR.  The merge base of
+          # base.sha and HEAD is base.sha itself, so it does not help.
+          # fetch-depth: 0 fetches the base branch as origin/<base>.
+          merge_base="$(git merge-base "refs/remotes/origin/$BASE_REF" \
+              "$HEAD_SHA")"
+
+          # Only a real trailer counts.  Text in the commit body does not.
+          # The trailer value must not be blank.  --no-merges skips the
+          # merge commits.
+          reasons="$(git log --no-merges \
+              --format='%(trailers:key=No-Test-Reason,valueonly)' \
+              "$merge_base..$HEAD_SHA" | grep -E '[^[:space:]]' || true)"
+
+          if [ -n "$reasons" ]; then
+            echo "opted out via a No-Test-Reason: trailer:"
+            echo "$reasons"
+            exit 0
+          fi
+
+          # --no-renames: a rename out of src/ lists its old src/ path
+          # as a deletion, so it still needs a test.
+          #
+          # -z prints each path as it is, NUL-separated.  Without -z git
+          # C-quotes a path that holds a tab, so "src/a\tb.c" is printed
+          # as "\"src/a\\tb.c\"" and the "^src/" match misses it.  A path
+          # with a space needs no quotes and matches either way.  The
+          # grep calls read the NUL-separated records with -z, and tr
+          # turns the result into lines for the report.
+          #
+          # Each file under src/ is production code (C, C++, JS, Java,
+          # Rust and build files).  The tests in src/test/ and the docs
+          # are not.
+          src_changed="$(git diff -z --name-only --no-renames \
+              "$merge_base" "$HEAD_SHA" \
+            | grep -zE '^src/' \
+            | grep -zvE '^src/test/|\.md$|/\.gitignore$' \
+            | tr '\0' '\n' || true)"
+
+          if [ -z "$src_changed" ]; then
+            echo "no production src/ changes; nothing to require"
+            exit 0
+          fi
+
+          # Count added and changed tests only.  A deleted test covers
+          # nothing.  --diff-filter=ACM drops every rename record, so
+          # "git mv src/foo.c test/foo.c" adds no test, whether or not
+          # the content changed with the rename.  A similarity below R100
+          # must not count: a renamed and edited production file is not a
+          # test.  Dropping the record at the source also leaves each
+          # remaining record with one path in field 2.
+          test_changed="$(git diff --name-status -M --diff-filter=ACM \
+              "$merge_base" "$HEAD_SHA" \
+            | cut -f 2 \
+            | grep -E '^(test/|src/test/)' || true)"
+
+          if [ -n "$test_changed" ]; then
+            echo "src/ change is covered by a test/ or src/test/ change"
+            exit 0
+          fi
+
+          echo "This PR changes production files under src/:"
+          echo "$src_changed"
+          echo
+          echo "::warning::This PR changes production files under src/" \
+               "and no file under test/ or src/test/. Add a test, or opt" \
+               "out with the 'no-test-needed' label or a" \
+               "'No-Test-Reason: <why>' trailer on a commit in this PR."

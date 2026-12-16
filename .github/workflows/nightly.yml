@@ -5,11 +5,14 @@ on:
   # hardening-strict-fedora in build-test.yml runs the strict build with the
   # newest gcc and clang and builds against Fedora's OpenSSL 4.0.x on every
   # pull request.  These jobs add the runner compilers and an upstream
-  # OpenSSL at a pinned version once a night, so a breakage there shows up
-  # within a day without costing pull requests a runner.  Scheduled runs
-  # test the default branch only.
+  # OpenSSL at a pinned version once a week, so a breakage there shows up
+  # within a week without costing pull requests a runner.  Scheduled runs
+  # test the default branch only.  It ran each night before.  A failure only
+  # opens an issue (the report job), and hardening-strict-fedora catches
+  # most of these breaks on the pull request.  The name and the issue title
+  # stay "Nightly", so the open issue still gets the new reports.
   schedule:
-    - cron: '23 2 * * *'
+    - cron: '23 2 * * 2'
   workflow_dispatch:
 
 permissions:

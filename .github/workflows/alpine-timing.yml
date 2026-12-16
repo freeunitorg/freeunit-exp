@@ -5,17 +5,37 @@ name: "Alpine timing and word size"
 # regressions passed the x86 CI and failed on downstream Alpine builders in
 # exactly this shape.  About three minutes a job.
 #
-# The nightly run adds native arm64 and an emulated build with the C tests on
+# The weekly run adds native arm64 and an emulated build with the C tests on
 # ppc64le and riscv64.  The emulated legs run no pytest: under qemu-user the
 # process titles ("unit: router") are not visible to ps, and the harness
 # finds the router and controller by title.
+#
+# Weekly, not daily: a master push runs the three legs of a pull request
+# already, and nobody read the daily result.  The paths are the files that
+# the C build and the tests read.  A docs-only change runs nothing.
 
 on:
   pull_request:
+    paths:
+      - configure
+      - version
+      - 'auto/**'
+      - 'src/**'
+      - 'test/**'
+      - '.github/scripts/alpine-timing.sh'
+      - '.github/workflows/alpine-timing.yml'
   push:
     branches: [ master ]
+    paths:
+      - configure
+      - version
+      - 'auto/**'
+      - 'src/**'
+      - 'test/**'
+      - '.github/scripts/alpine-timing.sh'
+      - '.github/workflows/alpine-timing.yml'
   schedule:
-    - cron: '41 3 * * *'
+    - cron: '41 3 * * 1'
   workflow_dispatch:
 
 permissions:

@@ -3,7 +3,13 @@ name: "Fuzzing (libFuzzer)"
 on:
   # The HTTP parsers are the reason this runs on pull requests: they are the
   # code an attacker reaches first, and the seed corpus already covers them.
+  # A pull request gets a smoke run: all ten targets at 10 s each.  That
+  # runs the seed corpus and a short search, and catches a parser that
+  # crashes on a known input.  With the label "ci-full", a push to master
+  # and the weekly run, each target gets the full 60 s.  A label change
+  # runs the job again: a skip would report success over an older failure.
   pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
     paths:
       - 'src/nxt_http*'
       - 'src/nxt_h1proto*'
@@ -24,6 +30,24 @@ on:
       - 'auto/**'
       - 'fuzzing/**'
       - '.github/workflows/fuzzing.yml'
+  push:
+    branches: [ master ]
+    paths:
+      - 'src/nxt_http*'
+      - 'src/nxt_h1proto*'
+      - 'src/nxt_conf*'
+      - 'src/nxt_utf8*'
+      - 'src/nxt_controller*'
+      - 'src/nxt_unit*'
+      - 'src/nxt_port_memory_int.h'
+      - 'src/nxt_span.h'
+      - 'src/nxt_router*'
+      - configure
+      - 'auto/**'
+      - 'fuzzing/**'
+      - '.github/workflows/fuzzing.yml'
+  schedule:
+    - cron: '29 5 * * 4'
   workflow_dispatch:
     inputs:
       seconds:
@@ -96,14 +120,19 @@ jobs:
           ./configure --no-regex --no-pcre2 --fuzz=-fsanitize=fuzzer
           make fuzz -j"$(nproc)"
 
-      # All ten targets, on a pull request and on a dispatch alike.  Picking a
+      # All ten targets, on each event.  Picking a
       # subset per changed path was tried and dropped: every path filter above
       # already maps to a target, `fuzzing/**` maps to all of them, and a
       # target left out of the list is a harness that CI compiles but never
       # runs.  At about 61 seconds each the whole set is close to ten minutes.
       - name: Run the fuzzers
         env:
-          FUZZ_SECONDS: ${{ github.event.inputs.seconds || '60' }}
+          # 10 s on a pull request without "ci-full", else 60 s.
+          FUZZ_SECONDS: >-
+            ${{ github.event.inputs.seconds ||
+                (github.event_name == 'pull_request' &&
+                 !contains(github.event.pull_request.labels.*.name, 'ci-full') &&
+                 '10' || '60') }}
           FUZZ_TARGETS: ${{ github.event.inputs.targets }}
         run: |
           # shellcheck disable=SC2086  # deliberate word splitting
