@@ -57,7 +57,6 @@ struct nxt_main_store_job_s {
 
 nxt_main_store_job_t *nxt_main_store_job_create(nxt_main_store_op_t op,
     const char *what, const nxt_str_t *dir, const nxt_str_t *name);
-void nxt_main_store_job_free(nxt_main_store_job_t *job);
 void nxt_main_store_submit(nxt_task_t *task, nxt_main_store_job_t *job);
 
 

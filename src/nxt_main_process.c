@@ -24,6 +24,9 @@
 #include <dirent.h>
 
 
+static void nxt_main_store_job_free(nxt_main_store_job_t *job);
+
+
 typedef struct {
     nxt_socket_t        socket;
     nxt_socket_error_t  error;
@@ -2913,7 +2916,7 @@ nxt_main_store_job_create(nxt_main_store_op_t op, const char *what,
 }
 
 
-void
+static void
 nxt_main_store_job_free(nxt_main_store_job_t *job)
 {
     nxt_free(job->data);

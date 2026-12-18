@@ -7,6 +7,14 @@
 #include <nxt_main.h>
 
 
+static ssize_t nxt_conn_io_writev(nxt_task_t *task, nxt_sendbuf_t *sb,
+    nxt_iobuf_t *iob, nxt_uint_t niob);
+
+
+static ssize_t nxt_conn_io_send(nxt_task_t *task, nxt_sendbuf_t *sb, void *buf,
+    size_t size);
+
+
 static void nxt_conn_write_timer_handler(nxt_task_t *task, void *obj,
     void *data);
 static ssize_t nxt_conn_io_sendfile(nxt_task_t *task, nxt_sendbuf_t *sb);
@@ -324,7 +332,7 @@ nxt_sendfile(int fd, int s, off_t pos, size_t size)
 }
 
 
-ssize_t
+static ssize_t
 nxt_conn_io_writev(nxt_task_t *task, nxt_sendbuf_t *sb, struct iovec *iov,
     nxt_uint_t niov)
 {
@@ -372,7 +380,7 @@ nxt_conn_io_writev(nxt_task_t *task, nxt_sendbuf_t *sb, struct iovec *iov,
 }
 
 
-ssize_t
+static ssize_t
 nxt_conn_io_send(nxt_task_t *task, nxt_sendbuf_t *sb, void *buf, size_t size)
 {
     ssize_t    n;

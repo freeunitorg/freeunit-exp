@@ -29,7 +29,7 @@ struct nxt_js_conf_s {
 };
 
 
-njs_mod_t *
+static njs_mod_t *
 nxt_js_module_loader(njs_vm_t *vm, njs_external_ptr_t external, njs_str_t *name)
 {
     nxt_str_t        text;

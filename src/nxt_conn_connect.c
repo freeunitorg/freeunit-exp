@@ -7,6 +7,9 @@
 #include <nxt_main.h>
 
 
+static nxt_int_t nxt_conn_socket(nxt_task_t *task, nxt_conn_t *c);
+
+
 static nxt_err_t nxt_conn_connect_test_error(nxt_task_t *task, nxt_conn_t *c);
 
 
@@ -74,7 +77,7 @@ nxt_conn_io_connect(nxt_task_t *task, void *obj, void *data)
 }
 
 
-nxt_int_t
+static nxt_int_t
 nxt_conn_socket(nxt_task_t *task, nxt_conn_t *c)
 {
     nxt_uint_t    family;

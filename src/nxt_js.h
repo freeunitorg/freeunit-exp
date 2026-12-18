@@ -21,8 +21,6 @@ typedef struct {
 } nxt_js_cache_t;
 
 
-njs_mod_t *nxt_js_module_loader(njs_vm_t *vm, njs_external_ptr_t external,
-    njs_str_t *name);
 nxt_js_conf_t *nxt_js_conf_new(nxt_mp_t *mp, nxt_bool_t test);
 void nxt_js_conf_release(nxt_js_conf_t *jcf);
 void nxt_js_set_proto(nxt_js_conf_t *jcf, njs_external_t *proto, nxt_uint_t n);

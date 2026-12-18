@@ -30,6 +30,9 @@
 #endif
 
 
+static nxt_int_t nxt_process_apply_creds(nxt_task_t *task,
+    nxt_process_t *process);
+
 #if (NXT_HAVE_LINUX_NS)
 static nxt_int_t nxt_process_pipe_timer(nxt_fd_t fd, short event);
 static void nxt_process_fd_close(nxt_fd_t *fd);
@@ -1415,7 +1418,7 @@ nxt_process_creds_set(nxt_task_t *task, nxt_process_t *process, nxt_str_t *user,
 }
 
 
-nxt_int_t
+static nxt_int_t
 nxt_process_apply_creds(nxt_task_t *task, nxt_process_t *process)
 {
     nxt_int_t      ret, cap_setid;

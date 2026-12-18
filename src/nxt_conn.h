@@ -257,7 +257,6 @@ NXT_EXPORT nxt_sockaddr_t *nxt_conn_local_addr(nxt_task_t *task,
 
 void nxt_conn_sys_socket(nxt_task_t *task, void *obj, void *data);
 void nxt_conn_io_connect(nxt_task_t *task, void *obj, void *data);
-nxt_int_t nxt_conn_socket(nxt_task_t *task, nxt_conn_t *c);
 void nxt_conn_connect_test(nxt_task_t *task, void *obj, void *data);
 void nxt_conn_connect_error(nxt_task_t *task, void *obj, void *data);
 
@@ -282,10 +281,6 @@ ssize_t nxt_conn_io_recv(nxt_conn_t *c, void *buf, size_t size,
 
 void nxt_conn_io_write(nxt_task_t *task, void *obj, void *data);
 ssize_t nxt_conn_io_sendbuf(nxt_task_t *task, nxt_sendbuf_t *sb);
-ssize_t nxt_conn_io_writev(nxt_task_t *task, nxt_sendbuf_t *sb,
-    nxt_iobuf_t *iob, nxt_uint_t niob);
-ssize_t nxt_conn_io_send(nxt_task_t *task, nxt_sendbuf_t *sb, void *buf,
-    size_t size);
 ssize_t nxt_event_conn_io_writev(nxt_conn_t *c, nxt_iobuf_t *iob,
     nxt_uint_t niob);
 ssize_t nxt_event_conn_io_send(nxt_conn_t *c, void *buf, size_t size);

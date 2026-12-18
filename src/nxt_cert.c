@@ -22,6 +22,9 @@
 #include <openssl/err.h>
 
 
+static nxt_int_t nxt_cert_info_save(nxt_str_t *name, nxt_cert_t *cert);
+
+
 /* The buffer X509_NAME_get_text_by_NID() used to be given, less the NUL. */
 #define NXT_CERT_NAME_TEXT_MAX  255
 
@@ -461,7 +464,7 @@ nxt_cert_info_init(nxt_task_t *task, nxt_array_t *certs)
 }
 
 
-nxt_int_t
+static nxt_int_t
 nxt_cert_info_save(nxt_str_t *name, nxt_cert_t *cert)
 {
     nxt_cert_info_t  *info, *old;

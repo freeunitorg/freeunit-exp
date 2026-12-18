@@ -150,6 +150,7 @@ static void nxt_openssl_conn_io_shutdown_timeout(nxt_task_t *task, void *obj,
 static void nxt_cdecl nxt_openssl_conn_error(nxt_task_t *task,
     nxt_err_t err, const char *fmt, ...);
 static nxt_uint_t nxt_openssl_log_error_level(nxt_err_t err);
+static u_char *nxt_openssl_copy_error(u_char *p, u_char *end);
 
 
 const nxt_tls_lib_t  nxt_openssl_lib = {
@@ -2103,7 +2104,7 @@ nxt_openssl_log_error(nxt_task_t *task, nxt_uint_t level, const char *fmt, ...)
 }
 
 
-u_char *
+static u_char *
 nxt_openssl_copy_error(u_char *p, u_char *end)
 {
     int         flags;

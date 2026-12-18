@@ -503,7 +503,6 @@ void nxt_http_conn_init(nxt_task_t *task, void *obj, void *data);
 nxt_http_request_t *nxt_http_request_create(nxt_task_t *task);
 void nxt_http_request_error(nxt_task_t *task, nxt_http_request_t *r,
     nxt_http_status_t status);
-void nxt_http_request_read_body(nxt_task_t *task, nxt_http_request_t *r);
 nxt_int_t nxt_http_request_body_alloc(nxt_task_t *task, nxt_http_request_t *r,
     size_t body_length);
 void nxt_http_request_header_send(nxt_task_t *task, nxt_http_request_t *r,

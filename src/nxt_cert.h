@@ -15,7 +15,6 @@ nxt_cert_t *nxt_cert_mem(nxt_task_t *task, nxt_buf_mem_t *mbuf);
 void nxt_cert_destroy(nxt_cert_t *cert);
 
 void nxt_cert_info_init(nxt_task_t *task, nxt_array_t *certs);
-nxt_int_t nxt_cert_info_save(nxt_str_t *name, nxt_cert_t *cert);
 nxt_cert_info_t *nxt_cert_info_create(nxt_str_t *name, nxt_cert_t *cert);
 nxt_int_t nxt_cert_info_replace(nxt_cert_info_t *info, nxt_cert_info_t **old);
 void nxt_cert_info_restore(nxt_cert_info_t *info, nxt_cert_info_t *old);

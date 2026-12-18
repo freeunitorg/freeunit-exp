@@ -11,6 +11,10 @@
 #include <nxt_usdt.h>
 
 
+static void nxt_http_request_read_body(nxt_task_t *task,
+    nxt_http_request_t *r);
+
+
 static void nxt_http_request_start(nxt_task_t *task, void *obj, void *data);
 static nxt_int_t nxt_http_request_forward(nxt_task_t *task,
     nxt_http_request_t *r, nxt_http_forward_t *forward);
@@ -708,7 +712,7 @@ nxt_http_request_proto_info(nxt_task_t *task, nxt_http_request_t *r)
 }
 
 
-void
+static void
 nxt_http_request_read_body(nxt_task_t *task, nxt_http_request_t *r)
 {
     if (nxt_fast_path(r->proto.any != NULL)) {

@@ -11,16 +11,16 @@
 
 #if (NXT_HAVE_CLONE_NEWUSER)
 
-nxt_int_t nxt_clone_credential_setgroups(nxt_task_t *task, pid_t child_pid,
-    const char *str);
-nxt_int_t nxt_clone_credential_map_set(nxt_task_t *task, const char* mapfile,
-    pid_t pid, nxt_int_t default_container, nxt_int_t default_host,
-    nxt_clone_credential_map_t *map);
-nxt_int_t nxt_clone_credential_map_write(nxt_task_t *task, const char *mapfile,
-    pid_t pid, u_char *mapinfo);
+static nxt_int_t nxt_clone_credential_setgroups(nxt_task_t *task,
+    pid_t child_pid, const char *str);
+static nxt_int_t nxt_clone_credential_map_set(nxt_task_t *task,
+    const char* mapfile, pid_t pid, nxt_int_t default_container,
+    nxt_int_t default_host, nxt_clone_credential_map_t *map);
+static nxt_int_t nxt_clone_credential_map_write(nxt_task_t *task,
+    const char *mapfile, pid_t pid, u_char *mapinfo);
 
 
-nxt_int_t
+static nxt_int_t
 nxt_clone_credential_setgroups(nxt_task_t *task, pid_t child_pid,
     const char *str)
 {
@@ -66,7 +66,7 @@ nxt_clone_credential_setgroups(nxt_task_t *task, pid_t child_pid,
 }
 
 
-nxt_int_t
+static nxt_int_t
 nxt_clone_credential_map_write(nxt_task_t *task, const char *mapfile,
     pid_t pid, u_char *mapinfo)
 {
@@ -116,7 +116,7 @@ nxt_clone_credential_map_write(nxt_task_t *task, const char *mapfile,
 }
 
 
-nxt_int_t
+static nxt_int_t
 nxt_clone_credential_map_set(nxt_task_t *task, const char* mapfile, pid_t pid,
     nxt_int_t default_container, nxt_int_t default_host,
     nxt_clone_credential_map_t *map)

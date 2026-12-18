@@ -8,6 +8,10 @@
 #include <nxt_checked.h>
 
 
+static void nxt_event_engine_buf_mem_completion(nxt_task_t *task, void *obj,
+    void *data);
+
+
 typedef struct nxt_mem_cache_block_s  nxt_mem_cache_block_t;
 
 struct nxt_mem_cache_block_s {
@@ -726,7 +730,7 @@ nxt_event_engine_buf_mem_free(nxt_event_engine_t *engine, nxt_buf_t *b)
 }
 
 
-void
+static void
 nxt_event_engine_buf_mem_completion(nxt_task_t *task, void *obj, void *data)
 {
     nxt_buf_t           *b, *next, *parent;
