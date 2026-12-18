@@ -77,9 +77,11 @@ code=$(x sh -c 'head -c 65536 /dev/zero | curl -s -o /dev/null \
 [ "$code" = 200 ] || die "$REL: a 64 KiB body got $code"
 echo "$REL: a 64 KiB request body was served"
 
-code=$(x curl -s -o /dev/null -w '%{http_code}' -X PUT -d 60 \
-           --unix-socket "$sock" \
-           http://localhost/config/settings/http/idle_timeout)
+# /config/settings does not exist in the chart's configuration, so the PUT
+# goes to it as a whole: a PUT below a missing object answers 404.
+code=$(x curl -s -o /dev/null -w '%{http_code}' -X PUT \
+           -d '{"http":{"idle_timeout":60}}' \
+           --unix-socket "$sock" http://localhost/config/settings)
 [ "$code" = 500 ] || die "$REL: a PUT to the read-only state got $code, not 500"
 echo "$REL: a PUT through the control API answers 500, as documented"
 
