@@ -1,0 +1,33 @@
+# A Python WSGI application on the same read-only, non-root pod.  The kind
+# workflow installs it next to the defaults.
+image:
+  tag: "1.37.3-python-3.13-slim"
+
+config:
+  listeners:
+    "*:8080":
+      pass: applications/app
+  applications:
+    app:
+      type: python
+      path: /www
+      module: wsgi
+  # Values merge into the defaults: null drops their route.
+  routes: null
+
+appFiles:
+  mountPath: /www
+  files:
+    wsgi.py: |
+      import os
+
+      def application(environ, start_response):
+          body = ("Hello from FreeUnit, uid %d\n" % os.getuid()).encode()
+          start_response("200 OK", [("Content-Type", "text/plain"),
+                                    ("Content-Length", str(len(body)))])
+          return [body]
+
+env:
+  # The root file system is read-only: do not try to write __pycache__.
+  - name: PYTHONDONTWRITEBYTECODE
+    value: "1"

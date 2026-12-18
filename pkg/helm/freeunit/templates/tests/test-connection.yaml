@@ -1,0 +1,36 @@
+# helm test: a request through the Service, from a pod with the same
+# restrictions.  It uses the FreeUnit image, which has curl, so the test
+# pulls nothing new.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "freeunit.fullname" . }}-test
+  labels:
+    {{- include "freeunit.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  automountServiceAccountToken: false
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: curl
+      image: {{ include "freeunit.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      command:
+        - curl
+        - --fail
+        - --silent
+        - --show-error
+        - --retry
+        - "5"
+        - --retry-connrefused
+        - http://{{ include "freeunit.fullname" . }}:{{ .Values.service.port }}/
