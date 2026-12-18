@@ -1,8 +1,9 @@
 #!/bin/sh
 # Convert each fixture pair and PUT the result to a throwaway unitd with
-# scripts/validate.sh.  A third word on a line is a profile name.  The document root is replaced by ./scratch/www (an
-# empty folder is enough for the PUT), listeners move to 127.0.0.1:18080+,
-# and the access log goes to a temporary file.
+# scripts/validate.sh.  A third word on a line is a profile name.  The
+# document root is replaced by ./scratch/www (it holds only a small
+# index.php), listeners move to 127.0.0.1:18080+, and the access log goes
+# to a temporary file.
 #
 #   scripts/run-unitd.sh start PATH/TO/unitd [MODULES_DIR]
 #   scripts/validate-fixtures.sh
@@ -15,6 +16,10 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 www="$here/scratch/www"
 out="$here/scratch/out"
 mkdir -p "$www" "$out"
+# An application with "script" does not start when the script file is
+# missing: the PUT answers 500 and the log says "script realpath(...)
+# failed".  So put a small index.php in the document root.
+[ -f "$www/index.php" ] || printf '<?php\necho "ok\\n";\n' > "$www/index.php"
 fx="$here/test/fixtures"
 fail=0
 
