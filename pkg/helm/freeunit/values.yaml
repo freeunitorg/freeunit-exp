@@ -106,6 +106,8 @@ hostUsers: null
 # A configuration that fails to load does not stop unitd: it runs with an
 # empty configuration (pkg/docker/README.md).  So the probes go to the port
 # of the application.  A status endpoint for probes is FreeUnit #460.
+# The path must answer 2xx in your configuration, or liveness restarts the
+# pod in a loop: point it at a cheap route of your application.
 probes:
   startup:
     httpGet:

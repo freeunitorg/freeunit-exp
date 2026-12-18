@@ -33,7 +33,9 @@ CHART=$(cd "$(dirname "$0")/.." && pwd)
 helm install "$REL" "$CHART" --wait --timeout 5m "$@"
 helm test "$REL" --logs
 
+# The completed helm test pod carries the same labels.
 POD=$(kubectl get pod -l "app.kubernetes.io/instance=$REL" \
+          --field-selector=status.phase=Running \
           -o jsonpath='{.items[0].metadata.name}')
 [ -n "$POD" ] || die "$REL: no pod"
 
