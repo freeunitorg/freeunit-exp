@@ -1,0 +1,14 @@
+FreeUnit {{ .Chart.AppVersion }} is installed as {{ include "freeunit.fullname" . }}.
+
+  kubectl port-forward svc/{{ include "freeunit.fullname" . }} 8080:{{ .Values.service.port }}
+  curl http://127.0.0.1:8080/
+
+The configuration is read-only: it comes from the ConfigMap
+{{ include "freeunit.fullname" . }}.  Change `config` in the values and upgrade.
+{{- if hasPrefix "unix:/" .Values.unitd.control }}
+
+Read the running configuration:
+
+  kubectl exec deploy/{{ include "freeunit.fullname" . }} -- \
+    curl -s --unix-socket {{ trimPrefix "unix:" .Values.unitd.control }} http://localhost/config
+{{- end }}
