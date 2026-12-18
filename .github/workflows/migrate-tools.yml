@@ -1,0 +1,70 @@
+name: "Migration tools"
+
+# Tests tools/migrate (the nginx + php-fpm -> FreeUnit converter, #179).
+# 1. The unit tests of the converter (node --test).
+# 2. A unitd with the PHP module is built from this checkout.  Each
+#    fixture pair is converted, and the config is sent with PUT /config
+#    to that unitd.  The job fails when FreeUnit does not answer 200.
+# So a converter rule is checked by FreeUnit itself, not only by a golden
+# file.  A change to the config validator in src/ runs the job too.
+
+on:
+  pull_request:
+    paths:
+      - 'tools/migrate/**'
+      - 'src/nxt_conf_validation.c'
+      - 'src/nxt_php_sapi.c'
+      - '.github/workflows/migrate-tools.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrate-tools:
+    name: "migration tools: tests and unitd validation"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tools/migrate
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Unit tests
+        run: node --test test/*.test.mjs
+
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          sudo apt-get -y update
+          sudo apt-get -y install make gcc libpcre2-dev php-dev libphp-embed curl
+
+      - name: Build unitd and the PHP module
+        run: |
+          sh scripts/build-unitd.sh ../..
+          test -x scratch/build/build/sbin/unitd
+          test -f scratch/build/build/lib/unit/modules/php.unit.so
+
+      - name: Validate the fixtures with unitd
+        run: |
+          sh scripts/run-unitd.sh start scratch/build/build/sbin/unitd \
+              scratch/build/build/lib/unit/modules
+          rc=0
+          sh scripts/validate-fixtures.sh || rc=$?
+          sh scripts/run-unitd.sh stop
+          exit $rc
+
+      - name: Show the unitd log
+        if: failure()
+        run: |
+          tail -n 100 scratch/run/u.log || true
+          tail -n 40 scratch/build/configure-php.log scratch/build/make.log || true
