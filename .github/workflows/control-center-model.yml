@@ -1,0 +1,54 @@
+name: control-center-model
+
+# Runs the TLC checks of the intake model (control-center/model) and keeps
+# assumptions.json.  It runs only when the model or this file changes.  The
+# quick set takes about 16 s on a laptop; the rest is Java and the download.
+
+on:
+  pull_request:
+    paths: ['control-center/model/**', '.github/workflows/control-center-model.yml']
+  push:
+    branches: [main]
+    paths: ['control-center/model/**', '.github/workflows/control-center-model.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: control-center-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TLA2TOOLS: ${{ github.workspace }}/tla2tools.jar
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download the TLA+ tools v1.7.4
+        run: |
+          curl -fsSL -o "$TLA2TOOLS" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS" \
+            | sha256sum -c -
+
+      - name: Quick checks, with every mutant
+        run: python3 -I control-center/model/check.py --set quick --keep tlc-logs --out tlc-out
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: control-center-model-tlc
+          path: |
+            tlc-logs
+            tlc-out/assumptions.json
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,99 @@
+name: control-center
+
+# Builds the control center component (control-center/component), runs the
+# HTTP tests of control-center/tests, and writes the SBOM of the component.
+# It runs only when the component or this file changes, and a newer push
+# cancels the older run.  No FreeUnit build is needed: the tests start
+# `wasmtime serve`.
+
+on:
+  pull_request:
+    paths: ['control-center/**', '.github/workflows/control-center.yml']
+  push:
+    branches: [main]
+    paths: ['control-center/**', '.github/workflows/control-center.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: control-center-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: control-center/component
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust target
+        run: rustup target add wasm32-wasip2
+
+      # The logic module has no WASI import, so this runs on the host.
+      - name: Unit tests
+        run: cargo test --locked
+
+      - name: Build the component
+        run: cargo build --release --target wasm32-wasip2 --locked
+
+      # Prebuilt binaries, as in audit.yml, instead of compiling the tools.
+      - name: Install wasmtime, cargo-audit and cargo-cyclonedx
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: wasmtime,cargo-audit,cargo-cyclonedx
+
+      - name: HTTP tests
+        env:
+          CONTROL_WASM: target/wasm32-wasip2/release/wasm_control.wasm
+          CONTROL_LOG: ${{ runner.temp }}/control-serve.log
+        run: python3 -I -m unittest discover -s ../tests -v
+
+      - name: Audit the lock file
+        run: cargo audit --deny warnings --file Cargo.lock
+
+      # The SBOM lists the crates of the lock file for the target of the
+      # component.  The build record names the file that ships, with its
+      # hash, and the tools that built it.
+      - name: SBOM and build record
+        run: |
+          mkdir -p ../sbom-out
+          cargo cyclonedx --format json --spec-version 1.5 \
+            --target wasm32-wasip2 --override-filename control-center-component.cdx
+          ls -l *.json
+          set -- *.cdx.json
+          test "$#" -eq 1 && test -f "$1"
+          mv "$1" ../sbom-out/control-center-component.cdx.json
+          python3 -I - <<'PY'
+          import json
+          bom = json.load(open('../sbom-out/control-center-component.cdx.json'))
+          assert bom['bomFormat'] == 'CycloneDX', bom.get('bomFormat')
+          assert bom.get('components'), 'no components'
+          print('components:', len(bom['components']))
+          PY
+          {
+            echo "component: wasm_control.wasm"
+            echo "sha256: $(sha256sum target/wasm32-wasip2/release/wasm_control.wasm | cut -d' ' -f1)"
+            echo "size: $(wc -c < target/wasm32-wasip2/release/wasm_control.wasm)"
+            echo "commit: ${GITHUB_SHA}"
+            echo "rustc: $(rustc -V)"
+            echo "cargo: $(cargo -V)"
+            echo "target: wasm32-wasip2"
+            echo "lock-sha256: $(sha256sum Cargo.lock | cut -d' ' -f1)"
+          } > ../sbom-out/control-center-component.build.txt
+          cat ../sbom-out/control-center-component.build.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: control-center-sbom
+          path: control-center/sbom-out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Server log
+        if: failure()
+        run: cat "${{ runner.temp }}/control-serve.log" 2>/dev/null || true

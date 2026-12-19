@@ -1,0 +1,29 @@
+{
+  "listeners": {
+    "127.0.0.1:8080": { "pass": "routes" }
+  },
+  "routes": [
+    {
+      "match": {
+        "method": ["GET", "HEAD"],
+        "uri": ["/", "/app.js", "/app.css", "/state.json"]
+      },
+      "action": {
+        "share": "/srv/control/www$uri",
+        "response_headers": {
+          "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+          "Cache-Control": "no-cache"
+        }
+      }
+    },
+    {
+      "match": { "method": ["GET", "HEAD"] },
+      "action": { "return": 404 }
+    },
+    {
+      "action": { "return": 405 }
+    }
+  ]
+}

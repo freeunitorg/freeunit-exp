@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control center</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main>
+<h1>Control center</h1>
+<p id="status" role="status">Loading</p>
+<section aria-labelledby="h-pipeline">
+<h2 id="h-pipeline">Pipeline</h2>
+<dl id="pipeline"></dl>
+</section>
+<section aria-labelledby="h-queue">
+<h2 id="h-queue">Queue</h2>
+<dl id="queue"></dl>
+</section>
+<section aria-labelledby="h-agents">
+<h2 id="h-agents">Agents</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>Agent</th><th>Role</th><th>Circuit</th><th>Status</th><th>Last seen</th></tr></thead>
+<tbody id="agents"></tbody>
+</table>
+</div>
+</section>
+<section aria-labelledby="h-stops">
+<h2 id="h-stops">Stops</h2>
+<ul id="stops"></ul>
+</section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
