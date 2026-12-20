@@ -5,6 +5,26 @@
 [![Docker](https://github.com/freeunitorg/freeunit/actions/workflows/release-docker.yml/badge.svg)](https://github.com/freeunitorg/freeunit/actions/workflows/release-docker.yml "Release (Docker Images)")
 [![GitHub Discussions](https://img.shields.io/badge/GitHub-discussions-009639)](https://github.com/freeunitorg/freeunit/discussions "GitHub Discussions")
 
+> **This is FreeUnit X (freeunit-exp).** The X stands for **eXperiments** and
+> **eXperience**. Nothing here is a release.
+>
+> - **Feature line.** Large changes (for example splitting the core and the
+>   router, TLS as modules) live here. A feature that outgrows a task gets its
+>   own long-lived branch (`refactor/`, `router/`) that starts from a fixed point
+>   of `freeunitorg/freeunit` and is not rebased. Small tasks use short branches
+>   (`hermes/`, `claude/`, `ci/`). Features do not depend on each other and can
+>   run in parallel.
+> - **Research and review.** Measurements, benchmarks, reviews and models of the
+>   design, mostly done with the Hermes bot and other agents.
+> - **Bug fixes and releases** go to [freeunitorg/freeunit](https://github.com/freeunitorg/freeunit),
+>   not here. A feature moves there later, one commit at a time, and conflicts
+>   are solved at that time.
+> - Only what passed review and checks moves to the main repository.
+>
+> The rest of this README is the text of the release repository. To install
+> or use FreeUnit, go to [freeunitorg/freeunit](https://github.com/freeunitorg/freeunit);
+> do not install from branches of this repository.
+
 **Free as in freedom.**
 
 Unit application server, continued by the community.
