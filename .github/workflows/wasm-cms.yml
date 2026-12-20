@@ -1,0 +1,43 @@
+name: wasm-cms
+
+on:
+  pull_request:
+    paths: ['wasm-cms/**', '.github/workflows/wasm-cms.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wasm-cms
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-wasip2
+      - run: cargo build --release --target wasm32-wasip2 --locked
+      - run: ls -l target/wasm32-wasip2/release/wasm_cms.wasm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasmtime
+      - name: Serve the component and test the routes
+        run: |
+          mkdir -p data
+          wasmtime serve --addr 127.0.0.1:8080 -S cli=y \
+            --env WASM_CMS_DATA=/data --dir "$PWD/data::/data" \
+            target/wasm32-wasip2/release/wasm_cms.wasm > serve.log 2>&1 &
+          for i in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+          set -x
+          curl -sf http://127.0.0.1:8080/ | grep -q '<h1>Articles</h1>'
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' \
+            --data-urlencode 'title=Hello <world>' --data-urlencode 'body=line 1
+          line 2' http://127.0.0.1:8080/article)" = "303 http://127.0.0.1:8080/article/1"
+          curl -sf http://127.0.0.1:8080/article/1 | grep -q 'Hello &lt;world&gt;'
+          curl -sf http://127.0.0.1:8080/api/articles | grep -q '"title":"Hello <world>"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/article/99)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d 'title=' http://127.0.0.1:8080/article)" = 400
+          cat data/articles.tsv
+      - if: failure()
+        run: cat serve.log || true
