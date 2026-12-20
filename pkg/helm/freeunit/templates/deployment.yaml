@@ -1,0 +1,192 @@
+{{- include "freeunit.checkFeatures" . }}
+{{- $fullname := include "freeunit.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "freeunit.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "freeunit.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "freeunit.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.serviceAccount.name }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountToken }}
+      {{- if not (kindIs "invalid" .Values.hostUsers) }}
+      hostUsers: {{ .Values.hostUsers }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: unit
+          image: {{ include "freeunit.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command:
+            - {{ .Values.unitd.binary }}
+          args:
+            - --no-daemon
+            - --control
+            - {{ .Values.unitd.control | quote }}
+            - --pid
+            - {{ .Values.unitd.pid | quote }}
+            - --tmpdir
+            - {{ .Values.unitd.tmpdir | quote }}
+            {{- if eq .Values.unitd.configMode "file" }}
+            - --config
+            - /etc/unit/conf.json
+            {{- end }}
+            {{- range .Values.unitd.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+              protocol: TCP
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.probes.startup }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.probes.liveness }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.probes.readiness }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.lifecycle }}
+          lifecycle:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/unit
+              readOnly: {{ eq .Values.unitd.configMode "state" }}
+            {{- if eq .Values.unitd.configMode "file" }}
+            - name: config
+              mountPath: /etc/unit
+              readOnly: true
+            {{- end }}
+            - name: run
+              mountPath: /var/run
+            - name: tmp
+              mountPath: /var/tmp
+            {{- if .Values.appFiles.files }}
+            - name: app
+              mountPath: {{ .Values.appFiles.mountPath }}
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- if eq .Values.unitd.configMode "state" }}
+        # The stored state of unitd, read-only: conf.json, certs/ and
+        # scripts/.  A change through the control API is applied, answers
+        # 500 and is lost at restart (pkg/docker/README.md).
+        - name: state
+          projected:
+            defaultMode: 0440
+            sources:
+              - configMap:
+                  name: {{ $fullname }}
+                  items:
+                    - key: conf.json
+                      path: conf.json
+                    - key: keep
+                      path: certs/.keep
+                    - key: keep
+                      path: scripts/.keep
+                    {{- range $name, $_ := .Values.scripts }}
+                    - key: script-{{ $name }}
+                      path: scripts/{{ $name }}
+                    {{- end }}
+              {{- range .Values.certificates }}
+              - secret:
+                  name: {{ .secretName }}
+                  items:
+                    - key: {{ .key }}
+                      path: certs/{{ .name }}
+              {{- end }}
+        {{- else }}
+        # --config leaves the state unused; an emptyDir lets unitd create
+        # certs/ and scripts/ without an alert.
+        - name: state
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: config
+          configMap:
+            name: {{ $fullname }}
+            defaultMode: 0440
+            items:
+              - key: conf.json
+                path: conf.json
+        {{- end }}
+        - name: run
+          emptyDir:
+            {{- with .Values.writableDirs.run.medium }}
+            medium: {{ . }}
+            {{- end }}
+            {{- with .Values.writableDirs.run.sizeLimit }}
+            sizeLimit: {{ . }}
+            {{- end }}
+        - name: tmp
+          emptyDir:
+            {{- with .Values.writableDirs.tmp.medium }}
+            medium: {{ . }}
+            {{- end }}
+            {{- with .Values.writableDirs.tmp.sizeLimit }}
+            sizeLimit: {{ . }}
+            {{- end }}
+        {{- if .Values.appFiles.files }}
+        - name: app
+          configMap:
+            name: {{ $fullname }}-app
+            defaultMode: 0444
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

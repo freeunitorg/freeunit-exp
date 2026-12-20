@@ -1,0 +1,154 @@
+# Reference values for FreeUnit.  The defaults follow the read-only recipe of
+# pkg/docker/README.md ("Read-only root file system"), checked there by
+# test/security/docker/test-hardening.sh, translated to a pod.
+
+image:
+  repository: ghcr.io/freeunitorg/freeunit
+  # The tag picks the language module.  "-minimal" has none: it serves the
+  # "return" and "share" actions only.  See ci/python-values.yaml for an
+  # application.
+  tag: "1.37.3-minimal"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+# The FreeUnit configuration, as the control API takes it at /config.  The
+# chart writes it to a ConfigMap and mounts it as /var/lib/unit/conf.json, the
+# stored configuration that unitd loads at start.  A change of it rolls the
+# Deployment.  The listener port must be containerPort.
+config:
+  listeners:
+    "*:8080":
+      pass: routes
+  routes:
+    - action:
+        return: 200
+
+# Files for the application, mounted read-only at appFiles.mountPath.  The
+# key is the file name, the value its content.
+appFiles:
+  mountPath: /www
+  files: {}
+
+# njs modules, stored as /var/lib/unit/scripts/<name>.  The configuration
+# names a module by <name>, as after an upload through the control API.
+scripts: {}
+
+# TLS bundles (certificate chain and key, PEM), stored as
+# /var/lib/unit/certs/<name>.  Each entry takes one key of an existing
+# Secret:
+#   - name: example        # the name the configuration uses
+#     secretName: my-tls   # an existing Secret
+#     key: bundle.pem      # the key in it that holds chain + key
+certificates: []
+
+containerPort: 8080
+
+unitd:
+  # The command of the container.  "unitd-debug" is the debug build.  The
+  # chart runs it directly, not through docker-entrypoint.sh: the entrypoint
+  # only applies /docker-entrypoint.d/, which cannot work on a read-only
+  # state (pkg/docker/README.md).
+  binary: unitd
+  # Where the configuration comes from.
+  #   state: ConfigMap mounted as /var/lib/unit/conf.json (works on 1.37).
+  #   file:  passed with --config (FreeUnit #994, not released yet).  The
+  #          state directory is then an emptyDir.
+  configMode: state
+  # Control socket.  "none" needs FreeUnit #993 (not released yet).  The
+  # default path lies on the /var/run emptyDir, so
+  #   kubectl exec <pod> -- curl --unix-socket /var/run/control.unit.sock \
+  #       http://localhost/config
+  # works.  "unix:@unit-control" (abstract) needs 1.38.0.
+  control: unix:/var/run/control.unit.sock
+  # Pid file.  "none" needs FreeUnit #992 (not released yet).
+  pid: /var/run/unit.pid
+  # Request bodies larger than body_buffer_size go here.
+  tmpdir: /var/tmp
+  extraArgs: []
+
+# The two writable directories.  Both are emptyDir volumes: world-writable,
+# so the non-root user needs no chown.  medium: Memory counts against the
+# memory limit of the container, like /dev/shm in the Docker recipe.
+writableDirs:
+  run:
+    medium: ""
+    sizeLimit: 16Mi
+  tmp:
+    medium: ""
+    sizeLimit: 256Mi
+
+# unit is 999:999 in the image.  Spell out the group: a bare uid with no
+# passwd entry gets GID 0 (test/security/docker/README.md).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 999
+  runAsGroup: 999
+  fsGroup: 999
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+# User namespaces (where the cluster supports them): set to false to run the pod in its own
+# user namespace.  Left unset, the cluster default applies.
+hostUsers: null
+
+# A configuration that fails to load does not stop unitd: it runs with an
+# empty configuration (pkg/docker/README.md).  So the probes go to the port
+# of the application.  A status endpoint for probes is FreeUnit #460.
+# The path must answer 2xx in your configuration, or liveness restarts the
+# pod in a loop: point it at a cheap route of your application.
+probes:
+  startup:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 2
+    failureThreshold: 30
+  liveness:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 10
+    failureThreshold: 3
+  readiness:
+    httpGet:
+      path: /
+      port: http
+    periodSeconds: 5
+    failureThreshold: 2
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+# unitd stops on SIGTERM.  A graceful stop on SIGQUIT is FreeUnit #1014 and
+# #1015; until then a preStop sleep lets the endpoints drain first.
+lifecycle: {}
+terminationGracePeriodSeconds: 30
+
+env: []
+resources: {}
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+extraVolumes: []
+extraVolumeMounts: []
+
+serviceAccount:
+  # The pod needs no API access.
+  automountToken: false
+  name: ""

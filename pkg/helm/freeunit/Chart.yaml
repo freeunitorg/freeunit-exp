@@ -1,0 +1,16 @@
+apiVersion: v2
+name: freeunit
+description: >-
+  Reference chart for FreeUnit: the configuration from a ConfigMap, a
+  read-only root file system and a non-root user.
+type: application
+version: 0.1.0
+appVersion: "1.37.3"
+home: https://freeunit.org
+sources:
+  - https://github.com/freeunitorg/freeunit
+  - https://github.com/freeunitorg/freeunit-exp/tree/main/pkg/helm/freeunit
+keywords:
+  - freeunit
+  - unit
+  - application-server

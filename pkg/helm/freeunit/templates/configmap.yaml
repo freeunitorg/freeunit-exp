@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "freeunit.fullname" . }}
+  labels:
+    {{- include "freeunit.labels" . | nindent 4 }}
+data:
+  conf.json: |
+    {{- .Values.config | toPrettyJson | nindent 4 }}
+  # An empty file that makes the projected volume create certs/ and
+  # scripts/.  unitd skips names that start with "." in both stores
+  # (nxt_cert.c, nxt_script.c); without the directories it logs an alert
+  # at each start because it cannot create them.
+  keep: ""
+  {{- range $name, $content := .Values.scripts }}
+  script-{{ $name }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+{{- if .Values.appFiles.files }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "freeunit.fullname" . }}-app
+  labels:
+    {{- include "freeunit.labels" . | nindent 4 }}
+data:
+  {{- range $name, $content := .Values.appFiles.files }}
+  {{ $name }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+{{- end }}

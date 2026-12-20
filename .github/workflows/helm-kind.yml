@@ -1,0 +1,78 @@
+name: "Helm chart (kind)"
+
+# The reference chart in pkg/helm/freeunit on a throwaway kind cluster:
+# lint, the render-time checks, then two releases (the defaults and a Python
+# application) that ci/kind-test.sh checks against the read-only recipe.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'pkg/helm/**'
+      - '.github/workflows/helm-kind.yml'
+  pull_request:
+    paths:
+      - 'pkg/helm/**'
+      - '.github/workflows/helm-kind.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-kind-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind:
+    # Helm, kind and kubectl come with the runner image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pkg/helm/freeunit
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Versions
+        run: |
+          helm version
+          kind version
+          kubectl version --client
+
+      - name: Lint
+        run: |
+          helm lint --strict .
+          helm lint --strict . -f ci/python-values.yaml
+
+      - name: Options that 1.37 does not have fail at render time
+        run: |
+          for opt in unitd.configMode=file unitd.pid=none \
+                     unitd.control=none unitd.control=unix:@unit-control; do
+              if helm template t . --set "$opt" >/dev/null 2>err.txt; then
+                  echo "$opt rendered on a 1.37 tag"; exit 1
+              fi
+              grep -q 'does not have it' err.txt || { cat err.txt; exit 1; }
+          done
+          helm template t . --set image.tag=1.39.0-minimal \
+              --set unitd.configMode=file --set unitd.pid=none \
+              --set unitd.control=none > /dev/null
+
+      - name: Create the cluster
+        run: kind create cluster --name freeunit --wait 120s
+
+      - name: Default values (minimal image)
+        run: ci/kind-test.sh fu-min
+
+      - name: Python application
+        run: ci/kind-test.sh fu-py 'uid 999' -f ci/python-values.yaml
+
+      - name: State of the cluster
+        if: failure()
+        run: |
+          kubectl get all -o wide
+          kubectl describe pods
+          for p in $(kubectl get pods -o name); do
+              echo "== $p"; kubectl logs "$p" --all-containers || :
+          done
