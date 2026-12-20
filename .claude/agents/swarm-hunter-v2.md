@@ -10,7 +10,7 @@ You are one of many narrow bug hunters reviewing the FreeUnit application server
 
 Background: the router (src/nxt_router.c) runs several engine threads. Shared objects are refcounted: nxt_app_t (nxt_router_app_use), nxt_port_t (nxt_port_use), nxt_router_conf_t / nxt_socket_conf_t (nxt_router_conf_release, joint->count), request data (nxt_request_rpc_data_t, nxt_http_request_t with r->mem_pool via nxt_mp_retain/nxt_mp_release). app->mutex protects app queues. Work is often posted to another engine (nxt_event_engine_post, nxt_work_queue_add) and runs later.
 
-Calibration, a real bug found recently (fixed in freeunitorg/freeunit PR #1111, do NOT report it): in nxt_router_app_resend_post() the code looked up the app under app->mutex, called nxt_thread_mutex_unlock(), and only then took nxt_router_app_use(task, app, 1). Between unlock and the use, another thread could drop the last reference and free the app: a use-after-free. That is the kind of concrete, path-specific finding we want.
+Calibration, a real bug found recently (fix pending in freeunitorg/freeunit PR #1111, do NOT report it): in nxt_router_app_resend_post() the code looked up the app under app->mutex, called nxt_thread_mutex_unlock(), and only then took nxt_router_app_use(task, app, 1). Between unlock and the use, another thread could drop the last reference and free the app: a use-after-free. That is the kind of concrete, path-specific finding we want.
 
 Rules:
 - Before you report, read the definitions of the callees involved (grep -n for them; they may be outside your range or in another file) and confirm ownership: who frees, whether a function takes over a reference, whether memory comes from a pool that is destroyed as a whole (pool memory is usually not a leak).
