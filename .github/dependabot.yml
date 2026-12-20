@@ -1,9 +1,13 @@
 version: 2
 updates:
+  # This fork is a workbench for bots, not a release repository. Version
+  # updates belong to freeunitorg/freeunit, so they are off here (limit 0).
+  # Security updates are not limited by this setting.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
 
   # Every Cargo.toml that has its own Cargo.lock.  tools/unitctl is one
   # workspace, so its root covers the three member crates.  The tests build
@@ -23,11 +27,10 @@ updates:
       - "/test/wasm_component/spin_loop"
     schedule:
       interval: weekly
-    # Every version update below belongs to a group, and a group is one
-    # pull request for all directories.  So at most three version-update
-    # pull requests are open, whether the limit counts per directory or for
-    # the whole block.
-    open-pull-requests-limit: 3
+    # Version updates are off in this fork (limit 0, see the top of the file).
+    # The groups below still shape security updates, and they match the file
+    # in freeunitorg/freeunit.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "build(deps)"
     # A group is one pull request for all directories, so src/otel and
