@@ -15,6 +15,10 @@ Storage is one text file, `articles.tsv`, in the directory that
 that directory. FreeUnit makes a new instance for each request, so the
 component keeps nothing in memory. SQLite comes in step 2.
 
+WASI has no file lock, so a writer first creates `articles.tsv.lock`. If a
+writer is stopped while it holds the lock, `POST` fails after about 5 seconds
+or more, until you remove the file.
+
 ## Build
 
 ```sh

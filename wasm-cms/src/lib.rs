@@ -13,7 +13,7 @@
 //! memory between requests.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 
 use wasi::http::types::{
     Fields, IncomingRequest, Method, OutgoingBody, OutgoingResponse, ResponseOutparam,
@@ -68,9 +68,13 @@ fn now() -> u64 {
 /// One article per line: id TAB created TAB title TAB body (tabs and
 /// newlines in fields are escaped).
 fn load() -> Vec<Article> {
-    let text = fs::read_to_string(data_file()).unwrap_or_default();
-    text.lines()
+    // Read bytes: a half-written character must not empty the whole list.
+    let data = fs::read(data_file()).unwrap_or_default();
+    // A line without its newline is still being written: skip it.
+    String::from_utf8_lossy(&data)
+        .split_inclusive('\n')
         .filter_map(|l| {
+            let l = l.strip_suffix('\n')?;
             let mut f = l.splitn(4, '\t');
             Some(Article {
                 id: f.next()?.parse().ok()?,
@@ -92,15 +96,39 @@ fn add_article(request: IncomingRequest) -> Result<usize, String> {
     let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
     let title = get("title").filter(|t| !t.is_empty()).ok_or("title is empty\n")?;
     let body = get("body").unwrap_or_default();
-    let id = load().iter().map(|a| a.id).max().unwrap_or(0) + 1;
-    let line = format!("{id}\t{}\t{}\t{}\n", now(), escape(&title), escape(&body));
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(data_file())
-        .and_then(|mut f| f.write_all(line.as_bytes()))
-        .map_err(|e| format!("cannot write {}: {e}\n", data_file()))?;
-    Ok(id)
+    with_lock(|| {
+        let id = load().iter().map(|a| a.id).max().unwrap_or(0) + 1;
+        let line = format!("{id}\t{}\t{}\t{}\n", now(), escape(&title), escape(&body));
+        let mut file = OpenOptions::new().create(true).append(true).open(data_file())?;
+        // Cut off half a line that a stopped writer left.
+        let data = fs::read(data_file())?;
+        let end = data.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+        if end < data.len() {
+            file.set_len(end as u64)?;
+        }
+        file.write_all(line.as_bytes())?;
+        Ok(id)
+    })
+    .map_err(|e| format!("cannot write {}: {e}\n", data_file()))
+}
+
+/// Run `f` as the only writer. WASI has no file lock, so the lock is a file
+/// that only one request can create. A writer that is stopped while it holds
+/// the lock leaves the file: remove it by hand.
+fn with_lock<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let lock = format!("{}.lock", data_file());
+    let mut tries = 0;
+    while let Err(e) = OpenOptions::new().write(true).create_new(true).open(&lock) {
+        if e.kind() != io::ErrorKind::AlreadyExists || tries == 5000 {
+            let msg = format!("lock {lock}: {e}");
+            return Err(io::Error::new(e.kind(), msg));
+        }
+        tries += 1;
+        wasi::clocks::monotonic_clock::subscribe_duration(1_000_000).block();
+    }
+    let res = f();
+    let _ = fs::remove_file(&lock);
+    res
 }
 
 fn read_body(request: IncomingRequest, max: usize) -> Result<Vec<u8>, String> {
