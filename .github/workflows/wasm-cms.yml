@@ -17,6 +17,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-wasip2
+      - name: Install wasi-sdk (compiles the bundled SQLite)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sfL -o wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-27/wasi-sdk-27.0-x86_64-linux.tar.gz
+          echo "b7d4d944c88503e4f21d84af07ac293e3440b1b6210bfd7fe78e0afd92c23bc2  wasi-sdk.tar.gz" | sha256sum -c
+          tar xzf wasi-sdk.tar.gz
+          sdk=$PWD/wasi-sdk-27.0-x86_64-linux
+          echo "CC_wasm32_wasip2=$sdk/bin/clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_wasip2=$sdk/bin/llvm-ar" >> "$GITHUB_ENV"
+          echo "CFLAGS_wasm32_wasip2=--sysroot=$sdk/share/wasi-sysroot" >> "$GITHUB_ENV"
       - run: cargo build --release --target wasm32-wasip2 --locked
       - run: ls -l target/wasm32-wasip2/release/wasm_cms.wasm
       - uses: taiki-e/install-action@v2
@@ -39,6 +49,19 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/article/99)" = 404
           test "$(curl -s -o /dev/null -w '%{http_code}' -d 'title=' http://127.0.0.1:8080/article)" = 400
           seq 2 40 | xargs -P 16 -I{} curl -s -o /dev/null -d 'title=t{}' http://127.0.0.1:8080/article
-          test "$(cut -f1 data/articles.tsv | sort -u | wc -l)" = 40
+          test "$(curl -sf http://127.0.0.1:8080/api/articles | grep -o '"id":' | wc -l)" = 40
+          test "$(ls data/article-*.html | wc -l)" = 40
+      - name: Concurrent POSTs create a new database
+        run: |
+          mkdir -p new
+          wasmtime serve --addr 127.0.0.1:8082 -S cli=y \
+            --env WASM_CMS_DATA=/data --dir "$PWD/new::/data" \
+            target/wasm32-wasip2/release/wasm_cms.wasm > new.log 2>&1 &
+          # Wait for the port only: a request would create the database.
+          for i in $(seq 30); do (: < /dev/tcp/127.0.0.1/8082) 2>/dev/null && break; sleep 1; done
+          set -x
+          seq 40 | xargs -P 16 -I{} curl -s -o /dev/null -w '%{http_code}\n' -d 'title=t{}' http://127.0.0.1:8082/article > codes
+          test "$(grep -c 303 codes)" = 40
+          test "$(curl -sf http://127.0.0.1:8082/api/articles | grep -o '"id":' | wc -l)" = 40
       - if: failure()
-        run: cat serve.log || true
+        run: cat serve.log new.log || true

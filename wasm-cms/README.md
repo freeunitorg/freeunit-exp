@@ -10,19 +10,37 @@ freeunit-exp#173.
 | `POST /article` | add an article (`title`, `body`), then 303 to it |
 | `GET /api/articles` | all articles as JSON |
 
-Storage is one text file, `articles.tsv`, in the directory that
-`WASM_CMS_DATA` names (default `/srv/wasm-cms/data`). The host must preopen
-that directory. FreeUnit makes a new instance for each request, so the
-component keeps nothing in memory. SQLite comes in step 2.
+Storage is a SQLite database, `cms.db`, in the directory that
+`WASM_CMS_DATA` names (default `/srv/wasm-cms/data`). The directory must
+exist, and the host must preopen it. FreeUnit makes a new instance for each
+request, so the component keeps nothing in memory and opens the database for
+each request.
 
-WASI has no file lock, so a writer first creates `articles.tsv.lock`. If a
-writer is stopped while it holds the lock, `POST` fails after about 5 seconds
-or more, until you remove the file.
+SQLite is compiled into the component. WASI has no file lock, so it uses the
+`unix-dotfile` VFS, which locks with a directory, `cms.db.lock`:
+
+- Only one request reads or writes the database at a time.
+- A request that is stopped while it holds the lock leaves the directory, and
+  every request that needs the database then fails until you remove it.
+
+A request for a saved page does not take the lock. After each new article the writer
+saves its page as `article-<id>.html` and the two list pages as `list.html` and
+`list.json`, and `GET` requests read these files. A page without a file comes
+from the database. After you change `cms.db` by hand or replace the component,
+remove `*.html` and `list.json`.
+
+SQLite is built with `USE_PREAD` (`.cargo/config.toml`). With `lseek()` and
+`read()`, requests that created a database at the same time failed with
+`file is not a database`: a read returned no data from a file that was 8192
+bytes long.
 
 ## Build
 
 ```sh
 rustup target add wasm32-wasip2
+# wasi-sdk compiles the bundled SQLite
+export CC_wasm32_wasip2=$WASI_SDK/bin/clang AR_wasm32_wasip2=$WASI_SDK/bin/llvm-ar
+export CFLAGS_wasm32_wasip2=--sysroot=$WASI_SDK/share/wasi-sysroot
 cargo build --release --target wasm32-wasip2
 ```
 
