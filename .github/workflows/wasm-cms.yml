@@ -38,6 +38,7 @@ jobs:
           curl -sf http://127.0.0.1:8080/api/articles | grep -q '"title":"Hello <world>"'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/article/99)" = 404
           test "$(curl -s -o /dev/null -w '%{http_code}' -d 'title=' http://127.0.0.1:8080/article)" = 400
-          cat data/articles.tsv
+          seq 2 40 | xargs -P 16 -I{} curl -s -o /dev/null -d 'title=t{}' http://127.0.0.1:8080/article
+          test "$(cut -f1 data/articles.tsv | sort -u | wc -l)" = 40
       - if: failure()
         run: cat serve.log || true
