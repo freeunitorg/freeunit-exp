@@ -380,8 +380,11 @@ final class Lanes
         $my = ($this->conf['mysql'] ?? []) + self::MYSQL;
         $cnf = "$this->state/my.cnf";
         // The password goes into a file, the command line is public.
-        file_put_contents($cnf, "[client]\nhost=\"{$my['host']}\"\nport=" . ($my['port'] ?? 3306) . "\nuser=\"{$my['username']}\"\npassword=\"{$my['password']}\"\n"
-            . (isset($my['unix_socket']) ? "socket=\"{$my['unix_socket']}\"\n" : ''));
+        // With a socket the host must be "localhost", or the client takes TCP.
+        $at = isset($my['unix_socket'])
+            ? "host=localhost\nsocket=\"{$my['unix_socket']}\"\n"
+            : "host=\"{$my['host']}\"\nport=" . ($my['port'] ?? 3306) . "\n";
+        file_put_contents($cnf, "[client]\n{$at}user=\"{$my['username']}\"\npassword=\"{$my['password']}\"\n");
         chmod($cnf, 0600);
 
         foreach ($tool === 'dump' ? ['mariadb-dump', 'mysqldump'] : ['mariadb', 'mysql'] as $bin) {
@@ -409,6 +412,7 @@ final class Lanes
     public function copyDb(string $from, string $to): void
     {
         if ($this->conf['db'] === 'sqlite') {
+            class_exists('SQLite3') || throw new Fail(PHP_BINARY . ' runs this tool and has no sqlite3');
             $src = "$this->state/db/$from.sqlite";
             is_file($src) || throw new Fail("lane \"$from\" has no database yet: $src");
             foreach (['', '-wal', '-shm', '-journal'] as $s) {
@@ -902,7 +906,7 @@ final class Lanes
 function main(array $argv): int
 {
     // The PHP that runs this file may be another one than that of any lane.
-    $miss = array_filter(['curl', 'dom', 'mbstring', 'posix', 'sqlite3'], fn ($e) => !extension_loaded($e));
+    $miss = array_filter(['curl', 'dom', 'mbstring', 'posix'], fn ($e) => !extension_loaded($e));
     if ($miss) {
         throw new Fail(PHP_BINARY . ' runs this tool and has no ' . implode(', ', $miss));
     }
