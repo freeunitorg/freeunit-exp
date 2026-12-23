@@ -299,26 +299,32 @@ const MAX_BLOCKS: usize = 5;
 /// the server routes. It gets the article id and the number of words, and the
 /// sandbox keeps its scripts away from the page.
 fn body_html(a: &Article) -> String {
-    let words: usize = a
-        .body
-        .lines()
-        .filter(|l| block_name(l).is_none())
-        .map(|l| l.split_whitespace().count())
-        .sum();
+    // The first lines that name a block become frames; all others are text,
+    // and `words` counts the text.
     let mut blocks = 0;
-    let lines: Vec<String> = a
+    let lines: Vec<(Option<&str>, &str)> = a
         .body
         .split('\n')
-        .map(|line| match block_name(line) {
-            Some(name) if blocks < MAX_BLOCKS => {
-                blocks += 1;
-                format!(
-                    "<iframe src=\"/blocks/{name}?article={}&amp;words={words}\" title=\"{name}\" \
-                     sandbox=\"allow-scripts\" style=\"width:100%;border:0\"></iframe>",
-                    a.id
-                )
-            }
-            _ => html(line),
+        .map(|line| {
+            let name = block_name(line).filter(|_| blocks < MAX_BLOCKS);
+            blocks += usize::from(name.is_some());
+            (name, line)
+        })
+        .collect();
+    let words: usize = lines
+        .iter()
+        .filter(|(name, _)| name.is_none())
+        .map(|(_, line)| line.split_whitespace().count())
+        .sum();
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|(name, line)| match name {
+            Some(name) => format!(
+                "<iframe src=\"/blocks/{name}?article={}&amp;words={words}\" title=\"{name}\" \
+                 sandbox=\"allow-scripts\" style=\"width:100%;border:0\"></iframe>",
+                a.id
+            ),
+            None => html(line),
         })
         .collect();
     lines.join("<br>")

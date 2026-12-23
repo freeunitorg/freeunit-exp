@@ -40,9 +40,11 @@ A line `[[block:reading-time]]` in the body of an article shows a block at that
 place. A block is its own application, in any language that FreeUnit runs. The
 article page shows `/blocks/<name>?article=<id>&words=<n>` in a sandboxed
 frame. The name has `a-z`, `0-9` and `-`, at most 32 characters, and one
-article shows at most 5 blocks.
+article shows at most 5 blocks: further lines stay text. `words` counts the
+words of the text, without the lines that became frames.
 
-Route `/blocks/<name>` to the block before the CMS. A block is another
+Route `/blocks/<name>` to the block before the CMS, one route for each block;
+`uri` matches the path, so the query does not matter. A block is another
 person's code on the same origin, so give its answers the `sandbox` policy too:
 it then has no access to the site, also when someone opens it directly.
 
