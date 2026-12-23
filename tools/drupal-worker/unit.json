@@ -1,0 +1,41 @@
+{
+  "listeners": {"*:8080": {"pass": "routes/drupal"}},
+  "routes": {
+    "drupal": [
+      {
+        "match": {"uri": ["*/.*", "!*/.well-known/*", "*.engine", "*.inc", "*.install", "*.make", "*.module", "*.po", "*.profile", "*.sh", "*.sql", "*.theme", "*.twig", "*.xtmpl", "*.yml", "*~", "*.bak", "*.orig", "*.save", "*.sw?", "*/composer.json", "*/composer.lock", "*/web.config", "/vendor/*"]},
+        "action": {"return": 404}
+      },
+      {
+        "match": {"uri": ["/update.php", "/update.php/*", "/core/install.php", "/core/rebuild.php"]},
+        "action": {"pass": "applications/drupal_scripts"}
+      },
+      {
+        "match": {"uri": ["*.php", "*.php/*", "!/index.php", "!/index.php/*"]},
+        "action": {"return": 404}
+      },
+      {
+        "match": {"uri": ["!/index.php", "!/index.php/*"]},
+        "action": {"share": "/var/www/drupal/web$uri", "fallback": {"pass": "applications/drupal"}}
+      },
+      {"action": {"pass": "applications/drupal"}}
+    ]
+  },
+  "applications": {
+    "drupal": {
+      "type": "php",
+      "root": "/var/www/drupal-worker",
+      "script": "worker.php",
+      "worker": true,
+      "processes": {"max": 4, "spare": 2},
+      "limits": {"timeout": 60, "requests": 500},
+      "environment": {"DRUPAL_ROOT": "/var/www/drupal/web"}
+    },
+    "drupal_scripts": {
+      "type": "php",
+      "root": "/var/www/drupal/web",
+      "processes": {"max": 1, "spare": 0, "idle_timeout": 20},
+      "limits": {"timeout": 300}
+    }
+  }
+}

@@ -1,0 +1,16 @@
+leaktest.do:
+  path: '/leaktest/{what}'
+  defaults:
+    _controller: '\Drupal\leaktest\Controller\LeakController::do'
+    what: ''
+  requirements:
+    _access: 'TRUE'
+  options:
+    no_cache: 'TRUE'
+leaktest.form:
+  path: '/leaktest-form/{kind}'
+  defaults:
+    _form: '\Drupal\leaktest\Form\LeakForm'
+    kind: plain
+  requirements:
+    _access: 'TRUE'
