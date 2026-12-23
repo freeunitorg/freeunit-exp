@@ -37,6 +37,10 @@ final class Fail extends RuntimeException {}
 
 final class Lanes
 {
+    // Not "localhost": that is a socket, and every PHP has its own default
+    // path for it.
+    private const MYSQL = ['host' => '127.0.0.1', 'username' => 'root', 'password' => ''];
+
     public string $root;
     public string $state;
     public array $conf;
@@ -341,7 +345,7 @@ final class Lanes
         $db = $this->conf['db'] === 'sqlite'
             ? "['driver' => 'sqlite', 'prefix' => '', 'database' => {$x("$this->state/db/")} . \$lanes_db . '.sqlite']"
             : "['driver' => 'mysql', 'prefix' => '', 'collation' => 'utf8mb4_general_ci', 'database' => {$x($this->dbname(''))} . \$lanes_db] + "
-              . $x(($this->conf['mysql'] ?? []) + ['host' => 'localhost', 'username' => 'root', 'password' => '']);
+              . $x(($this->conf['mysql'] ?? []) + self::MYSQL);
 
         file_put_contents("$site/settings.lanes.php", <<<PHP
             <?php
@@ -373,10 +377,10 @@ final class Lanes
 
     private function mysql(string $tool): array
     {
-        $my = ($this->conf['mysql'] ?? []) + ['host' => 'localhost', 'username' => 'root', 'password' => ''];
+        $my = ($this->conf['mysql'] ?? []) + self::MYSQL;
         $cnf = "$this->state/my.cnf";
         // The password goes into a file, the command line is public.
-        file_put_contents($cnf, "[client]\nhost=\"{$my['host']}\"\nuser=\"{$my['username']}\"\npassword=\"{$my['password']}\"\n"
+        file_put_contents($cnf, "[client]\nhost=\"{$my['host']}\"\nport=" . ($my['port'] ?? 3306) . "\nuser=\"{$my['username']}\"\npassword=\"{$my['password']}\"\n"
             . (isset($my['unix_socket']) ? "socket=\"{$my['unix_socket']}\"\n" : ''));
         chmod($cnf, 0600);
 
@@ -387,6 +391,19 @@ final class Lanes
         }
 
         throw new Fail('no mysql or mariadb client in PATH');
+    }
+
+    /** Can this PHP reach the server?  "dr" hides the reason when it cannot. */
+    private function connect(string $version): string
+    {
+        $my = ($this->conf['mysql'] ?? []) + self::MYSQL;
+        $dsn = 'mysql:' . (isset($my['unix_socket']) ? "unix_socket={$my['unix_socket']}" : "host={$my['host']};port=" . ($my['port'] ?? 3306));
+        $code = 'try { $d = new PDO(getenv("LANES_DSN"), getenv("LANES_USER"), getenv("LANES_PASS")); echo "ok ", $d->query("SELECT VERSION()")->fetchColumn(); }'
+            . ' catch (Throwable $e) { echo $e->getMessage(); }';
+        $env = ['LANES_DSN' => $dsn, 'LANES_USER' => $my['username'], 'LANES_PASS' => $my['password']] + getenv();
+        $out = $this->read([$this->php($version), '-r', $code], null, $env);
+
+        return str_starts_with($out, 'ok ') ? substr($out, 3) : throw new Fail("PHP $version cannot use the database server: $out");
     }
 
     public function copyDb(string $from, string $to): void
@@ -433,6 +450,7 @@ final class Lanes
         @unlink("$this->state/db/{$lane['name']}.done");
         $log = "$this->state/log/{$lane['name']}-migrate.log";
         file_put_contents($log, '');
+        $this->conf['db'] === 'sqlite' || $this->connect($lane['php']);
         $time = [];
         $step = function (string $what, callable $do) use (&$time): void {
             $t = microtime(true);
@@ -866,6 +884,7 @@ final class Lanes
 
                 return $miss ? throw new Fail("$php has no " . implode(', ', $miss)) : $php;
             });
+            $this->conf['db'] === 'sqlite' || $say("database from PHP $v", fn () => $this->connect($v));
         }
         $say('PHP modules of FreeUnit', function () {
             $this->pid() ?? throw new Fail('run "lanes up" first, then the modules are checked');
@@ -882,6 +901,12 @@ final class Lanes
 
 function main(array $argv): int
 {
+    // The PHP that runs this file may be another one than that of any lane.
+    $miss = array_filter(['curl', 'dom', 'mbstring', 'posix', 'sqlite3'], fn ($e) => !extension_loaded($e));
+    if ($miss) {
+        throw new Fail(PHP_BINARY . ' runs this tool and has no ' . implode(', ', $miss));
+    }
+
     $cmd = $argv[1] ?? '';
     $args = array_slice($argv, 2);
 

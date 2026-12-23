@@ -5,6 +5,9 @@
 # PHP 8.3 and 8.5, and access to packagist.org and packages.drupal.org.
 #
 #   tests/run.sh DIR    DIR must not exist; it is left for a look
+#
+# DB=mysql runs it on MariaDB or MySQL, as the user "lanes" with the password
+# "lanes", who may create databases named lanes_%.  PORT sets another port.
 
 set -eu
 
@@ -12,6 +15,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 dir=${1:?usage: tests/run.sh DIR}
 lanes=$here/lanes
 port=${PORT:-8080}
+db=${DB:-sqlite}
 
 mkdir "$dir"
 dir=$(cd "$dir" && pwd)
@@ -43,7 +47,9 @@ composer create-project -q -n --no-install --ignore-platform-reqs \
 )
 
 cp -R "$here/example/." .
-sed "s/\"port\": 8080/\"port\": $port/" "$here/example/lanes.json" > lanes.json
+sed -e "s/\"port\": 8080/\"port\": $port/" \
+    -e "s/\"db\": \"sqlite\"/\"db\": \"$db\", \"mysql\": {\"username\": \"lanes\", \"password\": \"lanes\"}/" \
+    "$here/example/lanes.json" > lanes.json
 trap stop EXIT
 
 "$lanes" init "$dir/site"

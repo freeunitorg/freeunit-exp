@@ -78,7 +78,7 @@ code or a number of entities differs. Changed texts are for you to judge.
 | `name` | A part of the address: `LANE.NAME.localhost` |
 | `port` | The port of FreeUnit, 8080 by default |
 | `db` | `sqlite` (default) or `mysql`, also for MariaDB |
-| `mysql` | `username`, `password`, `host`, `unix_socket`; the user may create databases |
+| `mysql` | `username`, `password`, `host` (`127.0.0.1`), `port`, `unix_socket`; the user may create databases |
 | `docroot` | `web` by default |
 | `php` | Paths of PHP, if they are not found: `{"8.5": "/path/to/php"}` |
 | `unitd` | The path of `unitd`, if it is not in `PATH` |
@@ -110,6 +110,9 @@ Found with a site of the Standard profile, December 2026:
   drupal.org the updated site has no theme, and the `body` field has no code.
 - **Drush 15 is not a command any more.** It adds its commands to `dr`, the
   command line of Drupal core.
+- `dr` says `Command "updatedb" is not defined` when it cannot start Drupal, for
+  example without a database. It does not tell the reason. `lanes` checks the
+  connection first.
 - Drush 15.0.0-rc1 needs `chi-teck/drupal-code-generator` `^4@dev` in your
   `composer.json`. Otherwise Composer finds no solution for Symfony 8.
 - Drupal 11.5 needs `symfony/runtime` in `allow-plugins`.
@@ -119,7 +122,8 @@ Found with a site of the Standard profile, December 2026:
 ## What is tested
 
 `tests/run.sh DIR` creates a Drupal 9 site and runs the whole chain, the
-comparison and a step that has to fail.
+comparison and a step that has to fail. `DB=mysql` runs it on MariaDB; CI runs
+only SQLite.
 
 - Linux x86-64, glibc: SQLite and MariaDB 10.11, FreeUnit 1.37.3 with PHP 8.1,
   8.3 and 8.5 loaded at the same time.
