@@ -52,6 +52,7 @@ The gain is the bootstrap, about 3 ms a request. Heavy pages do not get faster.
   meanwhile: no answer for the wrong user or page.
 - `test/mem.py`: 1600 mixed requests in one process, 37 to 55 MB, no growth.
 - `test/reload.py`: 0 wrong answers with one and with three processes.
+- `test/handoff.php`: what the reloader leaves for the next process; needs no Drupal.
 
 Not checked: contributed modules, Redis or Memcache, PostgreSQL, thread-safe PHP.
 On MariaDB only a lost connection and the cost of the check were tried.
@@ -89,6 +90,8 @@ as in classic mode.
 
 - Static properties outside `Drupal\`: give the namespace to `Cleaner`.
 - `register_shutdown_function()` called directly: it runs when the process ends.
+- `drupal_register_shutdown_function()` called once for the process, for example
+  at file level in a `.module` file: it runs after the first request only.
 - Globals set at file level: `require_once` does not run again.
 - `include_once` and function definitions in `settings.php`, which is read again
   for each request.

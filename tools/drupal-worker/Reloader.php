@@ -29,8 +29,8 @@ final class Reloader {
   private int $since;
   /** File with $custom and $sig for the next process. */
   private string $state;
-  /** Drupal must discover hooks, attributes and services again. */
-  private bool $pending = FALSE;
+  /** What the process that left has not rebuilt, as the keys of an array. */
+  private array $pending = [];
   public array $log = [];
 
   /**
@@ -43,7 +43,8 @@ final class Reloader {
     if (is_file($this->state) && fileowner($this->state) === posix_geteuid()
       && is_array($old = json_decode((string) file_get_contents($this->state), TRUE))) {
       // What the last process knew: a file can change while no process runs.
-      ['custom' => $this->custom, 'sig' => $this->sig, 'pending' => $this->pending] = $old;
+      ['custom' => $this->custom, 'sig' => $this->sig] = $old;
+      $this->pending = $old['ops'] ?? [];
       return;
     }
     $this->custom = $this->scan();
@@ -57,27 +58,13 @@ final class Reloader {
 
   private function save(): void {
     $tmp = tempnam(dirname($this->state), 'drupal-reloader');
-    file_put_contents($tmp, json_encode(['custom' => $this->custom, 'sig' => $this->sig, 'pending' => $this->pending]));
+    file_put_contents($tmp, json_encode(['custom' => $this->custom, 'sig' => $this->sig, 'ops' => $this->pending]));
     rename($tmp, $this->state);
   }
 
   public function before(\Drupal\Core\DrupalKernel $kernel): int {
     $this->since = time();
-    [$leave, $ops, $changed] = $this->check();
-    foreach ($changed as $f) {
-      // Not only the timestamp: two edits in one second look the same to
-      // OPcache when opcache.file_update_protection is 0.
-      if ($this->isPhp($f) && function_exists('opcache_invalidate')) {
-        opcache_invalidate($f, TRUE);
-      }
-    }
-    if ($this->pending) {
-      $ops += ['container' => TRUE, 'plugins' => TRUE, 'router' => TRUE];
-    }
-    $this->pending = $leave && $ops;
-    if ($changed || $ops) {
-      $this->save();
-    }
+    [$leave, $ops] = $this->decide();
     if ($leave) {
       return self::LEAVE;
     }
@@ -92,6 +79,32 @@ final class Reloader {
       $twig->setLoader(new ReloaderTwigLoader($twig->getLoader(), array_map(fn ($d) => "$this->root/$d/", $this->customRoots)));
     }, -10000);
     return self::GO;
+  }
+
+  /**
+   * Finds what changed and saves the state for the next process.
+   *
+   * The state needs no lock. A process reads it only when it starts, and one
+   * that saves an edit as seen has either rebuilt for it or left its own $ops.
+   *
+   * @return array{bool, array}
+   *   Whether the process must end, and what to rebuild.
+   */
+  private function decide(): array {
+    [$leave, $ops, $changed] = $this->check();
+    foreach ($changed as $f) {
+      // Not only the timestamp: two edits in one second look the same to
+      // OPcache when opcache.file_update_protection is 0.
+      if ($this->isPhp($f) && function_exists('opcache_invalidate')) {
+        opcache_invalidate($f, TRUE);
+      }
+    }
+    $ops += $this->pending;
+    $this->pending = $leave ? $ops : [];
+    if ($changed || $ops) {
+      $this->save();
+    }
+    return [$leave, $ops];
   }
 
   /** The answer of the request that found the old code: the same URL again. */
@@ -150,6 +163,8 @@ final class Reloader {
         }
         $this->sig[$f] = $sig;
         $changed[] = $f;
+        // It can change after the loop over the loaded files.
+        $leave = $leave || isset($this->php[$f]);
       }
       elseif (str_ends_with($f, '.routing.yml')) {
         $ops['router'] = TRUE;
