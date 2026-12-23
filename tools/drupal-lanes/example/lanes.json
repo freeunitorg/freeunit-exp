@@ -1,0 +1,43 @@
+{
+    "name": "demo",
+    "port": 8080,
+    "db": "sqlite",
+    "lanes": {
+        "d9": {
+            "php": "8.3",
+            "core": "^9.5"
+        },
+        "d10": {
+            "from": "d9",
+            "php": "8.3",
+            "core": "^10.6",
+            "require": { "drush/drush": "^13" },
+            "prepare": [ "upgrade/9-10.php" ]
+        },
+        "d11": {
+            "from": "d10",
+            "php": "8.3",
+            "core": "^11.5",
+            "allow-plugins": [ "symfony/runtime" ],
+            "require": { "composer/installers": "^2.3" },
+            "prepare": [ [ "pm:uninstall", "tour" ] ]
+        },
+        "d12": {
+            "from": "d11",
+            "php": "8.5",
+            "core": "^12",
+            "require": {
+                "drush/drush": "^15@rc",
+                "chi-teck/drupal-code-generator": "^4@dev",
+                "drupal/olivero": "^2.0",
+                "drupal/claro": "^3.0",
+                "drupal/search": "^1.0",
+                "drupal/contact": "^1.0",
+                "drupal/history": "^1.0",
+                "drupal/shortcut": "^2.0",
+                "drupal/toolbar": "^2.0",
+                "drupal/text_with_summary": "^1.0"
+            }
+        }
+    }
+}

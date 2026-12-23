@@ -8,6 +8,7 @@ should be considered experimental.
 * [`unitc`](#unitc)
 * [`unitctl`](#unitctl)
 * [`ddev`](#ddev)
+* [`drupal-lanes`](#drupal-lanes)
 
 ---
 
@@ -124,5 +125,15 @@ and a CLI (`unitctl`) that exposes the functionality provided by the SDK.
 
 FreeUnit replaces nginx and php-fpm in the DDEV web container. See
 [ddev/README.md](ddev/README.md).
+
+---
+
+## drupal-lanes
+
+### Several versions of one Drupal site side by side on one FreeUnit
+
+Each version is a git worktree with its own PHP, database and address. An
+upgrade from Drupal 9 to 12 goes lane by lane. No Docker. See
+[drupal-lanes/README.md](drupal-lanes/README.md).
 
 ---
