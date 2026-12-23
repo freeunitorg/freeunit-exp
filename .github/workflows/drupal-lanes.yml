@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-26
+    # Not macos-26: two runs in a row got no runner there (2026-12-23).
+    runs-on: macos-15
     # Homebrew compiles FreeUnit and the embed library of both PHP versions.
     timeout-minutes: 75
     env:
