@@ -34,6 +34,34 @@ SQLite is built with `USE_PREAD` (`.cargo/config.toml`). With `lseek()` and
 `file is not a database`: a read returned no data from a file that was 8192
 bytes long.
 
+## Blocks
+
+A line `[[block:reading-time]]` in the body of an article shows a block at that
+place. A block is its own application, in any language that FreeUnit runs. The
+article page shows `/blocks/<name>?article=<id>&words=<n>` in a sandboxed
+frame. The name has `a-z`, `0-9` and `-`, at most 32 characters, and one
+article shows at most 5 blocks.
+
+Route `/blocks/<name>` to the block before the CMS. A block is another
+person's code on the same origin, so give its answers the `sandbox` policy too:
+it then has no access to the site, also when someone opens it directly.
+
+```json
+{
+  "listeners": { "*:8080": { "pass": "routes" } },
+  "routes": [
+    {
+      "match": { "uri": "/blocks/reading-time" },
+      "action": {
+        "pass": "applications/reading-time",
+        "response_headers": { "Content-Security-Policy": "sandbox allow-scripts" }
+      }
+    },
+    { "action": { "pass": "applications/cms" } }
+  ]
+}
+```
+
 ## Build
 
 ```sh
