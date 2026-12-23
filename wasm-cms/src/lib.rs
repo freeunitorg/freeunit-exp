@@ -285,8 +285,53 @@ fn page_list(articles: &[Article]) -> String {
     layout("Articles", &format!("<h1>Articles</h1><ul>{items}</ul>{form}"))
 }
 
+/// The name in a body line `[[block:name]]`: a-z, 0-9 and "-", 1 to 32 bytes.
+fn block_name(line: &str) -> Option<&str> {
+    let name = line.trim().strip_prefix("[[block:")?.strip_suffix("]]")?;
+    let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    ((1..=32).contains(&name.len()) && name.bytes().all(ok)).then_some(name)
+}
+
+/// The most frames that one article shows. Further lines stay text.
+const MAX_BLOCKS: usize = 5;
+
+/// The body as HTML. A block is another application at /blocks/<name>, which
+/// the server routes. It gets the article id and the number of words, and the
+/// sandbox keeps its scripts away from the page.
+fn body_html(a: &Article) -> String {
+    // The first lines that name a block become frames; all others are text,
+    // and `words` counts the text.
+    let mut blocks = 0;
+    let lines: Vec<(Option<&str>, &str)> = a
+        .body
+        .split('\n')
+        .map(|line| {
+            let name = block_name(line).filter(|_| blocks < MAX_BLOCKS);
+            blocks += usize::from(name.is_some());
+            (name, line)
+        })
+        .collect();
+    let words: usize = lines
+        .iter()
+        .filter(|(name, _)| name.is_none())
+        .map(|(_, line)| line.split_whitespace().count())
+        .sum();
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|(name, line)| match name {
+            Some(name) => format!(
+                "<iframe src=\"/blocks/{name}?article={}&amp;words={words}\" title=\"{name}\" \
+                 sandbox=\"allow-scripts\" style=\"width:100%;border:0\"></iframe>",
+                a.id
+            ),
+            None => html(line),
+        })
+        .collect();
+    lines.join("<br>")
+}
+
 fn page_article(a: &Article) -> String {
-    let body = html(&a.body).replace('\n', "<br>");
+    let body = body_html(a);
     layout(&a.title, &format!("<h1>{}</h1><p>{body}</p><p><small>created {}</small></p>", html(&a.title), a.created))
 }
 

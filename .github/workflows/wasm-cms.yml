@@ -51,6 +51,12 @@ jobs:
           seq 2 40 | xargs -P 16 -I{} curl -s -o /dev/null -d 'title=t{}' http://127.0.0.1:8080/article
           test "$(curl -sf http://127.0.0.1:8080/api/articles | grep -o '"id":' | wc -l)" = 40
           test "$(ls data/article-*.html | wc -l)" = 40
+          loc=$(curl -sf -o /dev/null -w '%{redirect_url}' --data-urlencode 'title=blocks' \
+            --data-urlencode $'body=one two\n[[block:reading-time]]\n[[block:../x]]' http://127.0.0.1:8080/article)
+          curl -sf "$loc" > page.html
+          grep -q '<iframe src="/blocks/reading-time?article=[0-9]*&amp;words=3" [^>]*sandbox="allow-scripts"' page.html
+          test "$(grep -o '<iframe' page.html | wc -l)" = 1
+
       - name: Concurrent POSTs create a new database
         run: |
           mkdir -p new
