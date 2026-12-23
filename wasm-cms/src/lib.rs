@@ -6,14 +6,16 @@
 //!   POST /article          add an article from a form (title, body), then 303 to it
 //!   GET  /api/articles     all articles (JSON)
 //!
-//! Storage: one text file in a directory that the host preopens
-//! (FreeUnit "access": {"filesystem": [...]}). The path comes from the
-//! WASM_CMS_DATA environment variable, default /srv/wasm-cms/data.
+//! Storage: a SQLite database, cms.db, in a directory that the host
+//! preopens (FreeUnit "access": {"filesystem": [...]}). The path comes from
+//! the WASM_CMS_DATA environment variable, default /srv/wasm-cms/data.
 //! FreeUnit makes a new instance for each request, so nothing is kept in
 //! memory between requests.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 
 use wasi::http::types::{
     Fields, IncomingRequest, Method, OutgoingBody, OutgoingResponse, ResponseOutparam,
@@ -36,28 +38,101 @@ impl wasi::exports::http::incoming_handler::Guest for Component {
         let path = path.split('?').next().unwrap_or("/").to_string();
         let method = request.method();
 
-        let (status, ctype, extra, body) = match (&method, path.as_str()) {
-            (Method::Get, "/") => (200, "text/html; charset=utf-8", None, page_list()),
-            (Method::Get, "/api/articles") => (200, "application/json", None, api_list()),
+        let res: rusqlite::Result<_> = (|| Ok(match (&method, path.as_str()) {
+            (Method::Get, "/") => (200, "text/html; charset=utf-8", None, published(LIST_HTML, page_list)?),
+            (Method::Get, "/api/articles") => (200, "application/json", None, published(LIST_JSON, api_list)?),
             (Method::Post, "/article") => match add_article(request) {
                 Ok(id) => (303, "text/plain", Some(format!("/article/{id}")), String::new()),
-                Err(e) => (400, "text/plain", None, e),
+                Err((status, e)) => (status, "text/plain", None, e),
             },
             (Method::Get, p) if p.starts_with("/article/") => {
-                match p["/article/".len()..].parse::<usize>().ok().and_then(find) {
-                    Some(a) => (200, "text/html; charset=utf-8", None, page_article(&a)),
+                match p["/article/".len()..].parse::<usize>().ok().map(article_page).transpose()?.flatten() {
+                    Some(page) => (200, "text/html; charset=utf-8", None, page),
                     None => (404, "text/plain", None, "not found\n".into()),
                 }
             }
             _ => (404, "text/plain", None, "not found\n".into()),
-        };
+        }))();
+        let (status, ctype, extra, body) =
+            res.unwrap_or_else(|e| (500, "text/plain", None, format!("database: {e}\n")));
         respond(out, status, ctype, extra, body);
     }
 }
 
-fn data_file() -> String {
-    let dir = std::env::var("WASM_CMS_DATA").unwrap_or_else(|_| "/srv/wasm-cms/data".into());
-    format!("{dir}/articles.tsv")
+fn data_dir() -> String {
+    std::env::var("WASM_CMS_DATA").unwrap_or_else(|_| "/srv/wasm-cms/data".into())
+}
+
+/// Open the database. The "unix-dotfile" VFS locks with a directory,
+/// cms.db.lock: WASI has no file lock. The lock is exclusive for readers too.
+/// A request that is stopped while it holds the lock leaves the directory:
+/// remove it by hand.
+fn db() -> rusqlite::Result<Connection> {
+    let path = format!("{}/cms.db", data_dir());
+    // Only a new database needs the table: asking for it on every request
+    // takes the lock once more.
+    let new = fs::metadata(&path).map_or(true, |m| m.len() == 0);
+    let db = Connection::open_with_flags_and_vfs(path, OpenFlags::default(), c"unix-dotfile")?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    if new {
+        db.execute_batch(SCHEMA)?;
+    }
+    Ok(db)
+}
+
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS article \
+                      (id INTEGER PRIMARY KEY, created INTEGER, title TEXT, body TEXT)";
+
+const LIST_HTML: &str = "list.html";
+const LIST_JSON: &str = "list.json";
+
+type Render = fn(&[Article]) -> String;
+
+/// A list page as the last writer left it. Reading a file takes no database
+/// lock, so requests for a list do not wait for each other.
+fn published(name: &str, render: Render) -> rusqlite::Result<String> {
+    match fs::read_to_string(format!("{}/{name}", data_dir())) {
+        Ok(page) => Ok(page),
+        Err(_) => Ok(render(&load(&db()?)?)),
+    }
+}
+
+fn article_file(id: usize) -> String {
+    format!("article-{id}.html")
+}
+
+/// An article page, from the file of the writer or else from the database.
+fn article_page(id: usize) -> rusqlite::Result<Option<String>> {
+    match fs::read_to_string(format!("{}/{}", data_dir(), article_file(id))) {
+        Ok(page) => Ok(Some(page)),
+        Err(_) => Ok(find(id)?.map(|a| page_article(&a))),
+    }
+}
+
+/// Save a page. A rename replaces the file at once: a reader never sees half
+/// of it.
+fn save(name: &str, page: String) {
+    let path = format!("{}/{name}", data_dir());
+    let tmp = format!("{path}.tmp");
+    if fs::write(&tmp, page).and_then(|()| fs::rename(&tmp, &path)).is_err() {
+        // No page is better than an old one: readers then ask the database.
+        let _ = fs::remove_file(&path);
+    }
+}
+
+/// Save the page of the new article and write the list pages again. The transaction holds the lock, so two writers
+/// cannot leave an older page over a newer one.
+fn publish(db: &Connection, id: usize) -> rusqlite::Result<()> {
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    let articles = load(db)?;
+    let pages: [(&str, Render); 2] = [(LIST_HTML, page_list), (LIST_JSON, api_list)];
+    for (name, render) in pages {
+        save(name, render(&articles));
+    }
+    if let Some(a) = articles.iter().find(|a| a.id == id) {
+        save(&article_file(id), page_article(a));
+    }
+    db.execute_batch("COMMIT")
 }
 
 fn now() -> u64 {
@@ -65,70 +140,56 @@ fn now() -> u64 {
     t.seconds
 }
 
-/// One article per line: id TAB created TAB title TAB body (tabs and
-/// newlines in fields are escaped).
-fn load() -> Vec<Article> {
-    // Read bytes: a half-written character must not empty the whole list.
-    let data = fs::read(data_file()).unwrap_or_default();
-    // A line without its newline is still being written: skip it.
-    String::from_utf8_lossy(&data)
-        .split_inclusive('\n')
-        .filter_map(|l| {
-            let l = l.strip_suffix('\n')?;
-            let mut f = l.splitn(4, '\t');
-            Some(Article {
-                id: f.next()?.parse().ok()?,
-                created: f.next()?.parse().ok()?,
-                title: unescape(f.next()?),
-                body: unescape(f.next()?),
-            })
-        })
+fn article(row: &Row) -> rusqlite::Result<Article> {
+    Ok(Article {
+        id: row.get::<_, i64>(0)? as usize,
+        created: row.get::<_, i64>(1)? as u64,
+        title: row.get(2)?,
+        body: row.get(3)?,
+    })
+}
+
+fn load(db: &Connection) -> rusqlite::Result<Vec<Article>> {
+    db.prepare("SELECT id, created, title, body FROM article ORDER BY id")?
+        .query_map((), article)?
         .collect()
 }
 
-fn find(id: usize) -> Option<Article> {
-    load().into_iter().find(|a| a.id == id)
+fn find(id: usize) -> rusqlite::Result<Option<Article>> {
+    db()?
+        .query_row(
+            "SELECT id, created, title, body FROM article WHERE id = ?1",
+            [id as i64],
+            article,
+        )
+        .optional()
 }
 
-fn add_article(request: IncomingRequest) -> Result<usize, String> {
-    let raw = read_body(request, 64 * 1024)?;
+/// The error is the HTTP status and the text of the answer.
+fn add_article(request: IncomingRequest) -> Result<usize, (u16, String)> {
+    let raw = read_body(request, 64 * 1024).map_err(|e| (400, e))?;
     let form = parse_form(&raw);
     let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
-    let title = get("title").filter(|t| !t.is_empty()).ok_or("title is empty\n")?;
-    let body = get("body").unwrap_or_default();
-    with_lock(|| {
-        let id = load().iter().map(|a| a.id).max().unwrap_or(0) + 1;
-        let line = format!("{id}\t{}\t{}\t{}\n", now(), escape(&title), escape(&body));
-        let mut file = OpenOptions::new().create(true).append(true).open(data_file())?;
-        // Cut off half a line that a stopped writer left.
-        let data = fs::read(data_file())?;
-        let end = data.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
-        if end < data.len() {
-            file.set_len(end as u64)?;
+    let title = get("title").filter(|t| !t.is_empty()).ok_or((400, "title is empty\n".into()))?;
+    let body = get("body").unwrap_or_default().replace('\r', "");
+    let insert = || -> rusqlite::Result<usize> {
+        let db = db()?;
+        // A file without the table is not new, so db() does not create it.
+        db.execute_batch(SCHEMA)?;
+        db.execute(
+            "INSERT INTO article (created, title, body) VALUES (?1, ?2, ?3)",
+            (now() as i64, &title, &body),
+        )?;
+        let id = db.last_insert_rowid() as usize;
+        // The article is stored. If the pages cannot be written again, remove
+        // them, so that readers see it.
+        if publish(&db, id).is_err() {
+            let _ = fs::remove_file(format!("{}/{LIST_HTML}", data_dir()));
+            let _ = fs::remove_file(format!("{}/{LIST_JSON}", data_dir()));
         }
-        file.write_all(line.as_bytes())?;
         Ok(id)
-    })
-    .map_err(|e| format!("cannot write {}: {e}\n", data_file()))
-}
-
-/// Run `f` as the only writer. WASI has no file lock, so the lock is a file
-/// that only one request can create. A writer that is stopped while it holds
-/// the lock leaves the file: remove it by hand.
-fn with_lock<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let lock = format!("{}.lock", data_file());
-    let mut tries = 0;
-    while let Err(e) = OpenOptions::new().write(true).create_new(true).open(&lock) {
-        if e.kind() != io::ErrorKind::AlreadyExists || tries == 5000 {
-            let msg = format!("lock {lock}: {e}");
-            return Err(io::Error::new(e.kind(), msg));
-        }
-        tries += 1;
-        wasi::clocks::monotonic_clock::subscribe_duration(1_000_000).block();
-    }
-    let res = f();
-    let _ = fs::remove_file(&lock);
-    res
+    };
+    insert().map_err(|e| (500, format!("database: {e}\n")))
 }
 
 fn read_body(request: IncomingRequest, max: usize) -> Result<Vec<u8>, String> {
@@ -184,28 +245,6 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\r', "").replace('\n', "\\n")
-}
-
-fn unescape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c == '\\' {
-            match it.next() {
-                Some('t') => out.push('\t'),
-                Some('n') => out.push('\n'),
-                Some(o) => out.push(o),
-                None => {}
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 fn html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -234,9 +273,9 @@ fn layout(title: &str, content: &str) -> String {
     )
 }
 
-fn page_list() -> String {
+fn page_list(articles: &[Article]) -> String {
     let mut items = String::new();
-    for a in load().iter().rev() {
+    for a in articles.iter().rev() {
         items.push_str(&format!("<li><a href=\"/article/{}\">{}</a></li>", a.id, html(&a.title)));
     }
     let form = "<h2>Add</h2><form method=\"post\" action=\"/article\">\
@@ -251,8 +290,8 @@ fn page_article(a: &Article) -> String {
     layout(&a.title, &format!("<h1>{}</h1><p>{body}</p><p><small>created {}</small></p>", html(&a.title), a.created))
 }
 
-fn api_list() -> String {
-    let items: Vec<String> = load()
+fn api_list(articles: &[Article]) -> String {
+    let items: Vec<String> = articles
         .iter()
         .map(|a| {
             format!(

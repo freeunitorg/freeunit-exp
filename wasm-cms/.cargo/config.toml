@@ -1,0 +1,3 @@
+[env]
+# pread() and pwrite(), not lseek() with read(): see README.
+LIBSQLITE3_FLAGS = "-DUSE_PREAD=1"
