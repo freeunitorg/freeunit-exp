@@ -10,7 +10,10 @@
 require __DIR__ . '/../Reloader.php';
 
 $root = sys_get_temp_dir() . '/handoff-' . getmypid();
-mkdir("$root/modules/m", 0700, TRUE);
+mkdir("$root/modules", 0700, TRUE);
+mkdir("$root/real");
+// As a developer often has it. PHP lists a loaded file by its real path.
+symlink("$root/real", "$root/modules/m");
 $php = "$root/modules/m/A.php";
 $info = "$root/modules/m/m.info.yml";
 file_put_contents($php, "<?php\nclass A {}\n");
@@ -26,7 +29,7 @@ $ok = function (string $what, bool $pass) use (&$bad) {
 $new = fn() => new Reloader($root, new stdClass(), 'custom');
 $check = fn(Reloader $r) => (fn() => $this->check())->call($r);
 $decide = fn(Reloader $r) => (fn() => $this->decide())->call($r);
-$load = fn(Reloader $r) => (fn() => $this->php[$php] = $this->fingerprint($php))->call($r);
+$load = fn(Reloader $r) => (fn() => $this->php[realpath($php)] = $this->fingerprint($php))->call($r);
 
 // The file changes after check() has looked at the loaded files and before it
 // scans the directories: only the scan sees the edit.
@@ -66,7 +69,8 @@ touch($php, time() - 30);
 $ok('a sibling that has not loaded the class rebuilds by itself', $leave && !$stay && isset($ops['container']));
 
 array_map('unlink', [$php, $info, (fn() => $this->state)->call($a)]);
-rmdir("$root/modules/m");
+unlink("$root/modules/m");
+rmdir("$root/real");
 rmdir("$root/modules");
 rmdir($root);
 exit((int) ($bad > 0));

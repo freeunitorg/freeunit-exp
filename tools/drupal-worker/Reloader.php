@@ -164,7 +164,8 @@ final class Reloader {
         $this->sig[$f] = $sig;
         $changed[] = $f;
         // It can change after the loop over the loaded files.
-        $leave = $leave || isset($this->php[$f]);
+        // PHP knows a file of a symlinked module by its real path.
+        $leave = $leave || isset($this->php[$f]) || isset($this->php[(string) realpath($f)]);
       }
       elseif (str_ends_with($f, '.routing.yml')) {
         $ops['router'] = TRUE;
