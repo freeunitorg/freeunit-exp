@@ -17,8 +17,9 @@ concurrency:
 
 jobs:
   macos:
-    # Not macos-26: two runs in a row got no runner there (2026-12-23).
-    runs-on: macos-15
+    # The arm64 runners (macos-15, macos-26) had no capacity in three runs in
+    # a row (2026-12-23).  Intel runners are another pool.
+    runs-on: macos-15-intel
     # Homebrew compiles FreeUnit and the embed library of both PHP versions.
     timeout-minutes: 75
     env:
