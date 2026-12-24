@@ -1,0 +1,7 @@
+name: FreeUnit
+type: module
+description: 'Shows the FreeUnit server of this site: processes, requests and scheduled runs. Read only.'
+package: Performance
+core_version_requirement: ^12
+dependencies:
+  - drupal:block

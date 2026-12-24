@@ -1,0 +1,5 @@
+freeunit.report:
+  title: 'FreeUnit'
+  description: 'Processes, requests and scheduled runs.'
+  parent: system.admin_reports
+  route_name: freeunit.report

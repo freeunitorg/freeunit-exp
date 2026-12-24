@@ -1,0 +1,15 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions of the FreeUnit module.
+ */
+
+declare(strict_types=1);
+
+/**
+ * Implements hook_uninstall().
+ */
+function freeunit_uninstall(): void {
+  \Drupal::keyValue('freeunit')->deleteAll();
+}

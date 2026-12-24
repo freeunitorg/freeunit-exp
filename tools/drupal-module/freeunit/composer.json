@@ -1,0 +1,10 @@
+{
+    "name": "freeunitorg/freeunit",
+    "description": "Shows the FreeUnit server of a Drupal site: processes, requests, scheduled runs. Read only.",
+    "type": "drupal-module",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.5",
+        "drupal/core": "^12"
+    }
+}
