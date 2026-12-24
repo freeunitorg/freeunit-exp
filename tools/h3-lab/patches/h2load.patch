@@ -1,0 +1,224 @@
+--- a/src/h2load.cc
++++ b/src/h2load.cc
+@@ -184,7 +184,11 @@
+ void readcb(struct ev_loop *loop, ev_io *w, int revents) {
+   auto client = static_cast<Client *>(w->data);
+   client->restart_timeout();
+-  if (!client->do_read()) {
++  auto lab_ok = client->do_read().has_value();
++  if (!lab_ok || client->lab_goaway) {
++    client->lab_reconnect(!lab_ok);
++  }
++  if (!lab_ok || client->new_connection_requested) {
+     if (client->try_again_or_fail()) {
+       return;
+     }
+@@ -248,6 +252,25 @@
+   std::println(
+     "Main benchmark duration is over for thread #{}. Stopping all clients.",
+     worker->id);
++
++  // Lab: a connection that hangs is no error for h2load; tell how long the
++  // most silent one has waited for an answer.
++  auto now = std::chrono::steady_clock::now();
++  auto silence = std::chrono::steady_clock::duration::zero();
++  for (const auto [_, client] : worker->clients) {
++    if (client) {
++      auto last =
++        std::max(client->lab_last_done, client->cstat.client_start_time);
++      silence = std::max(silence, now - last);
++    }
++  }
++  std::println(
++    "Lab: longest silence {} ms",
++    std::chrono::duration_cast<std::chrono::milliseconds>(silence).count());
++
++  std::println("Lab: reconnects {} after GOAWAY, {} after a close, {} requests lost",
++               worker->lab_goaways, worker->lab_closed, worker->lab_lost);
++
+   worker->stop_all_clients();
+   std::println("Stopped all clients for thread #{}", worker->id);
+ }
+@@ -264,6 +287,16 @@
+   assert(worker->stats.req_started == 0);
+   assert(worker->stats.req_done == 0);
+ 
++  // Lab: the bytes of the warm-up do not belong to the result.
++  worker->stats.bytes_total = 0;
++  worker->stats.bytes_head = 0;
++  worker->stats.bytes_head_decomp = 0;
++  worker->stats.bytes_body = 0;
++  worker->stats.udp_dgram_sent = 0;
++  worker->stats.udp_dgram_recv = 0;
++  worker->stats.gro_stats.clear();
++  worker->gro_smp.n = 0;
++
+   for (const auto [_, client] : worker->clients) {
+     if (client) {
+       assert(client->req_todo == 0);
+@@ -457,6 +490,8 @@
+   quic.pkt_timer.data = this;
+ #  ifndef UDP_SEGMENT
+   quic.tx.no_gso = true;
++#  else
++  quic.tx.no_gso = config.no_udp_gso; // Lab: stock never reads the option
+ #  endif // !defined(UDP_SEGMENT)
+ 
+   if (config.is_quic()) {
+@@ -503,9 +538,19 @@
+ 
+     fd = *maybe_fd;
+ 
++    // Lab: a larger buffer than the kernel default.
++    int rcvbuf = 4 << 20;
++    if (auto lab_rb = getenv("H2LOAD_RCVBUF")) {
++      rcvbuf = atoi(lab_rb);
++    }
++    if (rcvbuf > 0) {
++      (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
++    }
++
+ #  ifdef UDP_GRO
+     int val = 1;
+-    if (setsockopt(fd, IPPROTO_UDP, UDP_GRO, &val, sizeof(val)) != 0) {
++    if (getenv("H2LOAD_NO_GRO") == nullptr &&
++        setsockopt(fd, IPPROTO_UDP, UDP_GRO, &val, sizeof(val)) != 0) {
+       std::println(stderr, "setsockopt UDP_GRO failed");
+       return std::unexpected{Error::SYSCALL};
+     }
+@@ -653,6 +698,26 @@
+   }
+ }
+ 
++// Lab, H2LOAD_RECONNECT=1: a client that follows GOAWAY like a browser.  When
++// its last answer is there, it opens a new connection.  It does the same when
++// the server closes the connection; then the requests under way have failed.
++void Client::lab_reconnect(bool closed) {
++  static const bool on = getenv("H2LOAD_RECONNECT") != nullptr;
++
++  if (!on || worker->current_phase != Phase::MAIN_DURATION ||
++      (!closed && !streams.empty())) {
++    return;
++  }
++
++  ++(closed ? worker->lab_closed : worker->lab_goaways);
++  worker->lab_lost += streams.size();
++
++  // The others wait for a stream and were never sent.
++  req_inflight = streams.size();
++  lab_goaway = false;
++  new_connection_requested = true;
++}
++
+ std::expected<void, Error> Client::try_again_or_fail() {
+   disconnect();
+ 
+@@ -1140,6 +1205,7 @@
+     }
+ 
+     req_stat->stream_close_time = std::chrono::steady_clock::now();
++    lab_last_done = req_stat->stream_close_time;
+     if (success) {
+       req_stat->completed = true;
+       ++worker->stats.req_success;
+--- a/src/h2load.h
++++ b/src/h2load.h
+@@ -330,6 +330,7 @@
+ };
+ 
+ struct Worker {
++  size_t lab_goaways{}, lab_closed{}, lab_lost{}; // Lab
+   MemchunkPool mcpool;
+   std::mt19937 randgen;
+   Stats stats;
+@@ -394,6 +395,9 @@
+   DefaultMemchunks wb;
+   std::unordered_map<int64_t, Stream> streams;
+   ClientStat cstat{};
++  std::chrono::steady_clock::time_point lab_last_done; // Lab
++  bool lab_goaway{};                                   // Lab
++  void lab_reconnect(bool closed);                     // Lab
+   std::unique_ptr<Session> session;
+   ev_io wev;
+   ev_io rev;
+--- a/src/h2load_http3_session.cc
++++ b/src/h2load_http3_session.cc
+@@ -48,7 +48,7 @@
+ void Http3Session::on_connect() {}
+ 
+ std::expected<void, Error> Http3Session::submit_request() {
+-  if (npending_request_) {
++  if (npending_request_ || client_->lab_goaway) {
+     ++npending_request_;
+     return {};
+   }
+@@ -311,7 +311,7 @@
+ std::expected<void, Error> Http3Session::extend_max_local_streams() {
+   auto config = client_->worker->config;
+ 
+-  for (; npending_request_; --npending_request_) {
++  for (; npending_request_ && !client_->lab_goaway; --npending_request_) {
+     auto rv = submit_request_internal();
+     if (!rv) {
+       if (rv.error() == Error::STREAM_ID_BLOCKED) {
+@@ -329,6 +329,15 @@
+ }
+ 
+ namespace {
++// Lab: GOAWAY.  Stock h2load ignores it.
++int lab_shutdown(nghttp3_conn *conn, int64_t id, void *user_data) {
++  auto s = static_cast<Http3Session *>(user_data);
++  s->client_->lab_goaway = true;
++  return 0;
++}
++} // namespace
++
++namespace {
+ void rand(uint8_t *dest, size_t destlen) {
+   auto rv =
+     RAND_bytes(dest, static_cast<nghttp2_ssl_rand_length_type>(destlen));
+@@ -358,6 +367,7 @@
+     .stop_sending = h2load::stop_sending,
+     .end_stream = h2load::end_stream,
+     .reset_stream = h2load::reset_stream,
++    .shutdown = h2load::lab_shutdown,
+     .rand = h2load::rand,
+   };
+ 
+--- a/src/h2load_http3_session.h
++++ b/src/h2load_http3_session.h
+@@ -86,7 +86,7 @@
+ 
+   void read_data(nghttp3_vec *vec, size_t veccnt, uint32_t *pflags);
+ 
+-private:
++public: // Lab: lab_shutdown() needs client_
+   Client *client_;
+   nghttp3_conn *conn_{};
+   size_t npending_request_{};
+--- a/src/h2load_quic.cc
++++ b/src/h2load_quic.cc
+@@ -441,7 +441,10 @@
+   params.initial_max_data = (1 << config->connection_window_bits) - 1;
+   params.initial_max_streams_bidi = 0;
+   params.initial_max_streams_uni = 100;
+-  params.max_idle_timeout = 30 * NGTCP2_SECONDS;
++  auto lab_idle = getenv("H2LOAD_IDLE_MS");
++  params.max_idle_timeout =
++    lab_idle ? strtoull(lab_idle, nullptr, 10) * NGTCP2_MILLISECONDS
++             : 30 * NGTCP2_SECONDS;
+ 
+   auto path = ngtcp2_path{
+     {
+@@ -463,6 +466,11 @@
+     return std::unexpected{Error::QUIC};
+   }
+ 
++  if (auto lab_ka = getenv("H2LOAD_KEEPALIVE_MS")) {
++    ngtcp2_conn_set_keep_alive_timeout(
++      quic.conn, strtoull(lab_ka, nullptr, 10) * NGTCP2_MILLISECONDS);
++  }
++
+ #if OPENSSL_3_5_0_API
+   ngtcp2_conn_set_tls_native_handle(quic.conn, quic.ossl_ctx);
+ #else  // !OPENSSL_3_5_0_API

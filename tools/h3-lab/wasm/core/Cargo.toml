@@ -1,0 +1,15 @@
+[package]
+name = "h3core"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+tls = ["dep:rustls"]          # TLS 1.3 by rustls inside the core (native, softcrypto)
+
+[dependencies]
+quinn-proto.workspace = true
+bytes.workspace = true
+rustls = { workspace = true, optional = true }
+h3 = { version = "=0.0.9", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+hmac = "0.12"
+sha2 = "0.10"

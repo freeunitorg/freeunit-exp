@@ -1,0 +1,4 @@
+#!/bin/sh
+# curl over HTTP/3 only
+L=$(cd "$(dirname "$0")/.." && pwd)
+LD_LIBRARY_PATH=$L/inst/ossl35/lib exec "$L/bin/curl3" -sk --http3-only --max-time 20 "$@"

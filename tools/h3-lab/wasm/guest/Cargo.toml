@@ -1,0 +1,15 @@
+[package]
+name = "guest"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+hostcrypto = []
+
+[dependencies]
+h3core = { path = "../core" }
+quinn-proto.workspace = true
+bytes.workspace = true

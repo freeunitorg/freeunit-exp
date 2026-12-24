@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-24",
+  "machine": "cloud VM, 4 cores, Xeon 2.1 GHz, kernel 6.18.44-fc-v5705",
+  "unit": "f4c3d9de91e0657464e5ea6eb2fbcd3986386738",
+  "unitd_patch_sha256": "238799679cebdc07112818ed4e2aa7a8da4e55b060386e1e6fb2ce448ca8490d",
+  "h2load_patch_sha256": "23198f241342e36adebf5b5abffed8f59abf35e8746cc1d519c5e1cc39c98b36",
+  "sources": {
+    "ossl35": "openssl-3.5.10 938b2b47eb2a7c2d12fd0f23aa14b560249883ca",
+    "ossl41": "openssl-4.1.1 e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39",
+    "aws-lc": "v5.19.0 99ba05918ab9a80159d7404f8aefc2c21fb668ed",
+    "ngtcp2": "v1.27.0 7e02290f4b90f7986eb7ff298e90e0cd30e10403",
+    "nghttp3": "v1.20.0 e06a4e9d4e40880e396484c29db30413ac0ffaba",
+    "nghttp2": "v1.72.0 f3ba7e87e1c7fa901030199c88bb519ce8f56151"
+  },
+  "wasm": "versions are in wasm/Cargo.lock",
+  "unitd_patch_sha256_before_workers": "d6720370f3f1e52a7d3d92bcc15e4afa3fc483bd3f54a953271b043723bfac01",
+  "note": "workers_leave and workers_asan were run with unitd_patch_sha256_leave and h2load_patch_sha256, all other rows with the older h2load patch (..._before_leave); workers_nobpf with the patch of commit a76c229 (..._nobpf); workers_shrink, _again, _detour and _h1 with the patch of commit 2780989 (..._drain); workers_load, _rebind and _grow with 13a9ffd (..._workers); all other rows with 2d16c58 (..._before_workers).",
+  "unitd_patch_sha256_workers": "17db55441f0218d5791b2f96577a64e4d6ff86b61d6661a1974475723c64cb51",
+  "unitd_patch_sha256_drain": "87176f92f3e26652edef930ebe0ae8139ed7fd8f138e861d723207082e3fe665",
+  "unitd_patch_sha256_leak_fixed": "2bdb438b202b53237c33d202fe52a734aa72636f218692e1b563b3d60e52f805",
+  "unitd_patch_sha256_nobpf": "ad884a553e03967a9931c2612c33bca91e7bf8e3852e69345a668e0ccfbe420c",
+  "h2load_patch_sha256_before_leave": "a6195e308296d2b88172268c9ca7edce77979efedcb97c946d998ae1a7358a0f",
+  "app": {
+    "unit": "68193ffa (freeunit#1200)",
+    "unitd_h3app_patch_sha256": "c5fa4bcab2795c07dd2e6809ea9c5c48a4023732f3ac6c7deb9020f7bdc9502a",
+    "php": "8.3.6",
+    "curl": "8.17.0",
+    "unitd_h3app_patch_sha256_load": "e9a28afaca2795f0791ec94c08cf7525846a03594c8563089b50acd4eefec0f4",
+    "note": "app.jsonl was run with ..._load, app_check.txt with unitd_h3app_patch_sha256; they differ in a log line and in where a timer gets its task"
+  },
+  "unitd_patch_sha256_leave": "027b80ffbcab0245b8c3a0c95be3468ed2dd568db2e04ba86f6366e91625249f"
+}
