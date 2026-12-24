@@ -64,8 +64,8 @@ although nothing calls the library: a build without any HTTP/2 code is just as
 slow with it.
 
 Advice for a build on Alpine/ARM: `--h2-module` and `./configure http2`, not
-`--h2`. The module was measured only with `"http2"` off. On x86-64 with glibc
-both are equally fast.
+`--h2`. The module was measured only with `"http2"` off and only on ARM. On x86-64
+with glibc `--h2` costs nothing, so there is no reason to avoid it there.
 
 Why the library matters is not proven, but the memory allocator of musl is the
 main suspect. A second run on ARM (`arm-link-faults`, 4 rounds) counted page
@@ -83,7 +83,8 @@ faults of the router per request:
 Only the two slow builds have more page faults. `strace` on Alpine x86-64 in a
 cloud container shows where such faults can come from: the router gives small
 groups of memory back to the kernel and takes them again, 0.05 to 0.38 pairs of
-`mmap` and `munmap` per request, also without the library. How often may depend
+`mmap` and `munmap` per request, also without the library (counted by hand, the
+kit has no script for it). How often may depend
 on the state of the heap, which a library loaded at start changes.
 
 This is a correlation, not a proof. The `mmap` calls were not counted on ARM, and
@@ -91,7 +92,8 @@ the container did not show the slowdown clearly. With 612 bytes there are fewer
 extra faults than with an empty response (0.12 against 0.20) for a similar extra
 time, so they may not be the whole cost. The module had no more faults than
 `plain`; its +2.4 % for 612 bytes was -0.2 % in the first run. Huge pages are not
-the reason: `plain-library` has the same ones as `plain`.
+the reason: `plain-library` has the same ones as `plain` (`AnonHugePages` in the
+`smaps` files that `run.sh link` writes; those files are not committed).
 
 Left for later: the same builds with another allocator. If the difference goes
 away, the allocator is the reason, and a plain build on Alpine may gain too.
