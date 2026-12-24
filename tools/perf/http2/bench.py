@@ -201,6 +201,12 @@ def cpu_ns(pid):
     return total
 
 
+def page_faults(pid):
+    """Of all threads, without the ones that read from a disk."""
+    with open(f'/proc/{pid}/stat', encoding='utf-8') as f:
+        return int(f.read().rsplit(')', 1)[1].split()[7])
+
+
 def children(pid):
     path = f'/proc/{pid}/task/{pid}/children'
 
@@ -339,6 +345,7 @@ def measure(unit, proto, size, cpus):
 
     before = counters.read()
     cpu = cpu_ns(unit.router)
+    faults = page_faults(unit.router)
     start = time.monotonic()
 
     out = subprocess.run(
@@ -353,6 +360,7 @@ def measure(unit, proto, size, cpus):
 
     wall = time.monotonic() - start
     cpu = cpu_ns(unit.router) - cpu
+    faults = page_faults(unit.router) - faults
     after = counters.read()
     counters.close()
 
@@ -379,6 +387,7 @@ def measure(unit, proto, size, cpus):
         'rps': done / wall,
         'us': cpu / done / 1000,
         'busy': cpu / wall / 1e7,
+        'faults': faults / done,
         'scope': counters.scope,
     }
     row.update({k: (after[k] - before[k]) / done for k in after})
@@ -415,8 +424,8 @@ def report(data, info):
         'server.',
         '',
         '| protocol | response | build | CPU us | instructions | cycles '
-        '| requests/s | busy % |',
-        '|---|---|---|---|---|---|---|---|',
+        '| requests/s | busy % | page faults |',
+        '|---|---|---|---|---|---|---|---|---|',
     ]
 
     for (proto, size), builds in data.items():
@@ -428,7 +437,7 @@ def report(data, info):
             lines.append(
                 f'| {proto} | {size} | {name} | {med(rows, "us"):.2f} '
                 f'| {hw[0]} | {hw[1]} | {med(rows, "rps"):.0f} '
-                f'| {med(rows, "busy"):.0f} |'
+                f'| {med(rows, "busy"):.0f} | {med(rows, "faults"):.3f} |'
             )
 
     return '\n'.join(lines) + '\n'

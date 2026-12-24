@@ -48,11 +48,34 @@ So the split costs nothing and the link order is not the cause. The time comes
 with `--h2` at build time, also when no listener uses HTTP/2. On x86-64 no
 build differs above the noise.
 
-It is not work done by our code. With and without `--h2` (x86-64, gcc) only
-three object files differ: the check of the configuration, the start of the
-router, and the version text. Nothing of this runs for a request. What is left
-is that `unitd` loads one more library, or the place of the code and data that
-`--h2` adds. `run.sh link` tells these apart; it has not run on ARM yet.
+`run.sh link` (`arm-link`, 8 rounds, `"http2"` off everywhere) names the part of
+the build. Against `plain`, a build without `--h2`:
+
+| Build | empty | 612 bytes |
+|---|---|---|
+| plain2, the same program: the noise | +0.7 % | -1.6 % |
+| plain-library, only linked with nghttp2 | **+16.2 %** | **+5.0 %** |
+| h2 (`--h2`) | **+15.6 %** | **+4.8 %** |
+| h2-stubs, our HTTP/2 code without the library | +0.8 % | -0.4 % |
+| h2-module (`--h2-module`), library loaded later | +1.4 % | -0.2 % |
+
+**Our code costs HTTP/1 nothing. Linking `unitd` with `libnghttp2.so` does**,
+although nothing calls the library: a build without any HTTP/2 code is just as
+slow with it.
+
+Advice for a build on Alpine/ARM: `--h2-module` and `./configure http2`, not
+`--h2`. The module was measured only with `"http2"` off. On x86-64 with glibc
+both are equally fast.
+
+Why the library matters is not proven. Huge pages are not the reason:
+`plain-library` has the same ones as `plain`. One suspect is the memory
+allocator of musl. In a cloud container (Alpine, x86-64) `strace` shows that
+the router gives small groups of memory back to the kernel and takes them again,
+0.05 to 0.38 pairs of `mmap` and `munmap` per request, also without the
+library. How often it happens depends on the state of the heap, and a library
+that is loaded at start changes that state. The container did not show the
+slowdown clearly, so this stays a guess. The kit now counts page faults, which
+these pairs cause: if the slow builds have more of them on ARM, this is it.
 
 ### Big responses over HTTP/2
 
@@ -149,4 +172,4 @@ On x86-64 Linux in a cloud container without hardware counters: a full short
 run of all three modes, a stop in the middle, `kill -9` and then `clean`, a failed
 build, and a lock that somebody else has. The main mode ran twice on ARM and
 twice on x86-64 with hardware counters. `run.sh tls` ran once on
-both. `run.sh link` has not run on real hardware yet.
+both, `run.sh link` once on ARM. The page faults were added after that.
