@@ -101,7 +101,8 @@ Turn them on with `persistent: true` under `doctrine.dbal`, with
 `PDO::ATTR_PERSISTENT => true` in `options` of Laravel's connection, or with
 `pConnect` in CodeIgniter. The transaction is still rolled back. `SET`, locks and
 temporary tables stay in the connection, as they do in classic mode with
-persistent connections, so do not use the two together.
+persistent connections. Do not turn them on for code that uses one of the three
+and counts on a clean connection.
 
 After a restart of the database a persistent connection, or a service that holds
 the PDO object itself, can give one 500 in each process. `Limits` then replaces

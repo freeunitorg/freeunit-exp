@@ -112,7 +112,7 @@ def database(url, persistent):
         'DB_PERSISTENT': str(int(persistent)),
         'database.default.DBDriver': 'Postgre' if pg else 'MySQLi',
         'database.default.hostname': u.hostname,
-        'database.default.port': str(u.port),
+        'database.default.port': str(u.port or (5432 if pg else 3306)),
         'database.default.username': u.username,
         'database.default.password': u.password,
         'database.default.database': u.path[1:],
@@ -380,8 +380,10 @@ try:
         test_databases()
     else:
         test_all()
-    alerts = [line for line in open(tmp + '/log') if '[alert]' in line]
-    report(not alerts, f'log: {len(alerts)} alerts {alerts[:3]}')
+    with open(tmp + '/log') as f:
+        errors = [line for line in f
+                  if '[alert]' in line or 'cannot close a database' in line]
+    report(not errors, f'log: {len(errors)} errors {errors[:3]}')
 finally:
     unitd.terminate()
     try:
