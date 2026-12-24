@@ -7,6 +7,8 @@
   again   ... and back to 2 while the old engine still has connections
   detour  every datagram takes the detour, at three rates of 1 MB files
   h1      latency of one HTTP/1.1 client beside HTTP/3 on 1 and 2 engines
+  asan    engines come and go in a build with AddressSanitizer
+          (ASAN=1 ./build-unit.sh ngtcp2 ossl35)
   load    full load on 1 and 2 engines; appends to results/workers_SET.jsonl
 
 CPU plan (4 cores): router engines on 0 and 1, clients on 2,3; the relay of
@@ -132,6 +134,29 @@ def again(reps):
     shrink(reps, ('2', '1', '2'))
 
 
+def asan(reps):
+    global PAIR
+    PAIR = 'ngtcp2-ossl35-asan'
+    for rep in range(reps):
+        for v, drain, way in (('up and down', 'wait', (3, 1, 3, 2, 1, 4, 1)), ('2 1 2, close', 'close', (2, 1, 2)),
+                              ('2 1 2, wait', 'wait', (2, 1, 2))):
+            s = Workers(way[0], 'hash' if len(way) > 3 else 'bpf', 1, 6, ['NXT_H3LAB_DRAIN=' + drain])
+            shares = []
+            for n in way[1:]:
+                old = {}
+                t = threading.Thread(target=lambda: old.update(paced(s.port, 32, 50, 2, '2,3')))
+                t.start()
+                time.sleep(1)
+                subprocess.run(['./run-unit.sh', 'reconf', s.name, str(n)], env=s.env)
+                t.join()
+                shares.append(old['share'])
+            s.stop()
+            logs = [x for f in ('unit.log', 'stdout') for x in open('run/%s/%s' % (s.name, f))]
+            bad = [x.strip()[:300] for x in logs if re.search(r'Sanitizer|\[(alert|emerg|crit)\]', x)]
+            rec('workers_asan', v=v, rep=rep, threads=way, r={'shares': shares, 'reports': bad})
+            print('   ', shares, bad, flush=True)
+
+
 def detour(reps):
     for rep in range(reps):
         for v, steer, fwd in (('2, bpf', 'bpf', 0), ('2, all forwarded', 'wrong', 1)):
@@ -195,4 +220,4 @@ def load(reps):
 
 
 if __name__ == '__main__':
-    {'rebind': rebind, 'grow': grow, 'shrink': shrink, 'again': again, 'detour': detour, 'h1': h1, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])
+    {'rebind': rebind, 'grow': grow, 'shrink': shrink, 'again': again, 'detour': detour, 'h1': h1, 'asan': asan, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])

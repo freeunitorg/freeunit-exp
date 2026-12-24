@@ -29,10 +29,10 @@ index 647459a..7d246f6 100644
  fi
 diff --git a/src/nxt_h3lab.c b/src/nxt_h3lab.c
 new file mode 100644
-index 0000000..6593cf3
+index 0000000..dbd6fa0
 --- /dev/null
 +++ b/src/nxt_h3lab.c
-@@ -0,0 +1,1471 @@
+@@ -0,0 +1,1488 @@
 +
 +/*
 + * HTTP/3 lab, not for production.  Runs a QUIC backend (see lab.h) in the
@@ -184,6 +184,8 @@ index 0000000..6593cf3
 +    uint8_t             closing;         /* 1 bit; the thread of the worker */
 +    uint8_t             draining;        /* 1 bit; under h3_lock */
 +    uint8_t             closed;          /* 1 bit; under h3_lock */
++    uint8_t             poked;           /* 1 bit; under h3_lock */
++    nxt_work_t          poke_work;
 +    nxt_work_t          drain_work;
 +
 +    nxt_timer_t         stats_timer;
@@ -240,7 +242,7 @@ index 0000000..6593cf3
 +/*
 + * The array and the number of workers change under the lock, and only at the
 + * end, because the kernel numbers the sockets of the port in the same way: it
-+ * moves the last one into the place of a closed one.  A worker is not freed.
++ * moves the last one into the place of a closed one.
 + */
 +static pthread_mutex_t    h3_lock = PTHREAD_MUTEX_INITIALIZER;
 +static nxt_h3lab_t        *h3_workers[H3_WORKERS_MAX];
@@ -248,6 +250,9 @@ index 0000000..6593cf3
 +
 +/* The worker of this thread. */
 +static __thread nxt_h3lab_t  *h3_self;
++
++/* The same after the end; the engine may still have its timer and event. */
++static __thread nxt_h3lab_t  *h3_gone;
 +
 +#define h3lab  (*h3_self)
 +
@@ -689,7 +694,16 @@ index 0000000..6593cf3
 +nxt_bool_t
 +nxt_h3lab_busy(void)
 +{
-+    return (h3_self != NULL);
++    if (h3_self != NULL) {
++        return 1;
++    }
++
++    /* The thread exits now. */
++
++    free(h3_gone);
++    h3_gone = NULL;
++
++    return 0;
 +}
 +
 +
@@ -757,16 +771,19 @@ index 0000000..6593cf3
 +
 +    prev = h3_workers[h3_nworkers - 1];
 +
-+    if (prev->draining && !prev->closed) {
-+        nxt_work_set(&prev->drain_work, h3_drain_check, &prev->engine->task,
++    if (prev->draining && !prev->closed && !prev->poked) {
++        prev->poked = 1;
++
++        nxt_work_set(&prev->poke_work, h3_drain_check, &prev->engine->task,
 +                     NULL, NULL);
-+        nxt_event_engine_post(prev->engine, &prev->drain_work);
++        nxt_event_engine_post(prev->engine, &prev->poke_work);
 +    }
 +
 +    pthread_mutex_unlock(&h3_lock);
 +
 +    nxt_log(task, NXT_LOG_NOTICE, "h3lab: worker %d is gone", h3lab.worker);
 +
++    h3_gone = h3_self;
 +    h3_self = NULL;
 +
 +    nxt_router_h3lab_drained(task);

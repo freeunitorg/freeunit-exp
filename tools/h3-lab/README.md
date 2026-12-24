@@ -183,8 +183,10 @@ clients come one after another. Medians of 3 runs:
 | 2 to 1 to 2, wait | 100 % | all, 7 datagrams handed over | not before the engine after it |
 
 `h2load` does not open a new connection when the server closes one, so "close" looks worse
-than with a browser. AddressSanitizer found nothing in these runs, nor in a series of
-3, 1, 3, 2, 1, 4 and 1 threads.
+than with a browser. With AddressSanitizer (`tools/workers.py asan`, rows in
+`results/workers_asan.jsonl`) three series of changes, one of them 3, 1, 3, 2, 1, 4 and 1
+threads, give no report. The first version of the patch leaked 1.9 KB for each engine
+that left; that is fixed.
 
 What is left:
 
