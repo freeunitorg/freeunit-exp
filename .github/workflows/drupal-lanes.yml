@@ -1,0 +1,37 @@
+name: "Drupal lanes (macOS)"
+
+on:
+  # By hand from the Actions tab: no pull request waits for a macOS runner.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    # Not an Intel runner: Homebrew has no bottles for it, so it compiles every
+    # dependency and does not finish in 75 minutes.
+    runs-on: macos-15
+    # Homebrew compiles FreeUnit and the embed library of both PHP versions.
+    timeout-minutes: 75
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install FreeUnit and PHP from the tap
+        run: |
+          brew update --quiet
+          brew tap freeunitorg/unit https://github.com/freeunitorg/homebrew-unit
+          brew install composer freeunitorg/unit/unit
+          brew install freeunitorg/unit/unit-php@8.3 freeunitorg/unit/unit-php@8.5
+
+      - name: Upgrade a site from Drupal 9 to 12
+        run: tools/drupal-lanes/tests/run.sh "$RUNNER_TEMP/lanes"

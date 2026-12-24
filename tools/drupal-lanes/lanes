@@ -1,0 +1,991 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * lanes: several versions of one Drupal site side by side on one FreeUnit.
+ *
+ * Every lane is a git worktree with its own branch, PHP version, database,
+ * files directory and address.  One unitd, run as the current user, serves
+ * all of them.  A lane may come "from" another lane: "migrate" copies the
+ * database of that lane, prepares it with the old code and updates it with
+ * the new code, so a step can be repeated at any time.
+ *
+ * Needs: git, composer, unitd, one PHP module of FreeUnit per PHP version.
+ * No Docker and no root.  See README.md for the format of lanes.json.
+ */
+
+declare(strict_types=1);
+
+const USAGE = <<<'TXT'
+Usage: lanes COMMAND [LANE] [ARGS]
+
+  init REPO         clone the site repository into this directory
+  add LANE          create the worktree, the code and the settings of a lane
+  migrate LANE      copy the database of the parent lane, update it here
+  chain [LANE]      add and migrate every lane in order, starting at LANE
+  up | down         start or stop FreeUnit with all the lanes
+  reload            apply lanes.json to the running FreeUnit
+  status            addresses, PHP and Drupal versions of the lanes
+  drush LANE ...    run Drush (dr since 12) with the code, PHP and database of a lane
+  composer LANE ... run Composer with the PHP of a lane
+  compare [PATH..]  fetch the same pages from every lane, write a report
+  doctor            check the tools and the PHP modules
+
+TXT;
+
+final class Fail extends RuntimeException {}
+
+final class Lanes
+{
+    // Not "localhost": that is a socket, and every PHP has its own default
+    // path for it.
+    private const MYSQL = ['host' => '127.0.0.1', 'username' => 'root', 'password' => ''];
+
+    public string $root;
+    public string $state;
+    public array $conf;
+
+    public function __construct()
+    {
+        for ($d = getcwd(); !is_file("$d/lanes.json"); $d = dirname($d)) {
+            if ($d === dirname($d)) {
+                throw new Fail('no lanes.json here or above');
+            }
+        }
+
+        $this->root = realpath($d);
+        $this->state = "$this->root/.lanes";
+        $conf = json_decode((string) file_get_contents("$d/lanes.json"), true);
+
+        if (!is_array($conf) || empty($conf['lanes'])) {
+            throw new Fail('lanes.json: ' . (json_last_error() ? json_last_error_msg() : 'no "lanes"'));
+        }
+
+        $conf += ['name' => basename($this->root), 'port' => 8080, 'db' => 'sqlite', 'docroot' => 'web'];
+
+        foreach ($conf['lanes'] as $name => $lane) {
+            // The name goes into paths, a host name and a database name.
+            if (!preg_match('/^[a-z][a-z0-9]{0,30}$/', (string) $name)) {
+                throw new Fail("lane \"$name\": use small letters and digits");
+            }
+            if (empty($lane['php'])) {
+                throw new Fail("lane \"$name\": no \"php\"");
+            }
+            if (isset($lane['from']) && !isset($conf['lanes'][$lane['from']])) {
+                throw new Fail("lane \"$name\": no parent lane \"{$lane['from']}\"");
+            }
+        }
+
+        if (!preg_match('/^[a-z0-9-]+$/', $conf['name'])) {
+            throw new Fail('lanes.json: "name" is a part of the address: small letters, digits, "-"');
+        }
+
+        $this->conf = $conf;
+
+        foreach (['', '/db', '/log', '/unit', '/www', '/bin'] as $sub) {
+            is_dir($this->state . $sub) || mkdir($this->state . $sub, 0700, true);
+        }
+    }
+
+    public function lane(?string $name): array
+    {
+        if ($name === null || !isset($this->conf['lanes'][$name])) {
+            throw new Fail('which lane? ' . implode(', ', array_keys($this->conf['lanes'])));
+        }
+
+        return $this->conf['lanes'][$name] + ['name' => $name, 'from' => null, 'dir' => "$this->root/$name"];
+    }
+
+    public function ready(array $lane): bool
+    {
+        return $lane['from'] === null || is_file("$this->state/db/{$lane['name']}.done");
+    }
+
+    /** The parent was migrated again after this lane. */
+    private function old(array $lane): bool
+    {
+        $mine = "$this->state/db/{$lane['name']}.done";
+        $parent = "$this->state/db/{$lane['from']}.done";
+
+        return is_file($mine) && is_file($parent) && filemtime($parent) > filemtime($mine);
+    }
+
+    /** Parents first. */
+    public function order(): array
+    {
+        $done = [];
+        $visit = function (string $n, array $path) use (&$visit, &$done): void {
+            if (in_array($n, $path, true)) {
+                throw new Fail('lanes.json: the lanes ' . implode(', ', $path) . ' form a loop');
+            }
+            $from = $this->conf['lanes'][$n]['from'] ?? null;
+            $from === null || $visit($from, [...$path, $n]);
+            $done[$n] = true;
+        };
+
+        foreach (array_keys($this->conf['lanes']) as $n) {
+            $visit($n, []);
+        }
+
+        return array_keys($done);
+    }
+
+    public function host(string $name): string
+    {
+        return "$name.{$this->conf['name']}.localhost";
+    }
+
+    // PHP
+
+    /** The CLI of a PHP version: lanes.json, Homebrew, php8.5 or php in PATH. */
+    public function php(string $version): string
+    {
+        $try = [$this->conf['php'][$version] ?? null];
+
+        foreach ([getenv('HOMEBREW_PREFIX'), '/opt/homebrew', '/usr/local'] as $brew) {
+            $brew && $try[] = "$brew/opt/php@$version/bin/php";
+        }
+
+        $try[] = trim((string) shell_exec("command -v php$version"));
+        $try[] = trim((string) shell_exec('command -v php'));
+
+        foreach (array_filter($try) as $bin) {
+            if (is_executable($bin)
+                && trim((string) shell_exec(escapeshellarg($bin) . " -r 'echo PHP_MAJOR_VERSION.\".\".PHP_MINOR_VERSION;'")) === $version) {
+                return $bin;
+            }
+        }
+
+        throw new Fail("no PHP $version: install it or set \"php\": {\"$version\": \"/path/to/php\"} in lanes.json");
+    }
+
+    // Drush and Composer start "php" again by name, so it must be the right
+    // one in PATH, not only the interpreter of the first process.
+    public function env(array $lane, ?string $db = null): array
+    {
+        $bin = "$this->state/bin/{$lane['php']}";
+        $php = $this->php($lane['php']);
+
+        if (!is_link("$bin/php") || readlink("$bin/php") !== $php) {
+            is_dir($bin) || mkdir($bin, 0700, true);
+            @unlink("$bin/php");
+            symlink($php, "$bin/php");
+        }
+
+        return ['PATH' => "$bin:" . getenv('PATH'), 'LANES_DB' => $db ?? $lane['name']] + getenv();
+    }
+
+    // Processes
+
+    public function run(array $cmd, ?string $cwd = null, ?array $env = null, ?string $log = null): int
+    {
+        $out = $log === null ? STDOUT : ['file', $log, 'a'];
+        $err = $log === null ? STDERR : ['redirect', 1];
+        $p = proc_open($cmd, [0 => STDIN, 1 => $out, 2 => $err], $pipes, $cwd ?? $this->root, $env);
+
+        return $p === false ? 127 : proc_close($p);
+    }
+
+    public function must(array $cmd, ?string $cwd = null, ?array $env = null, ?string $log = null): void
+    {
+        if ($this->run($cmd, $cwd, $env, $log) !== 0) {
+            throw new Fail('failed: ' . implode(' ', $cmd) . ($log === null ? '' : "\n" . self::tail($log)));
+        }
+    }
+
+    public function read(array $cmd, ?string $cwd = null, ?array $env = null): string
+    {
+        $p = proc_open($cmd, [0 => STDIN, 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $cwd ?? $this->root, $env);
+        $out = stream_get_contents($pipes[1]);
+        proc_close($p);
+
+        return trim((string) $out);
+    }
+
+    private static function tail(string $file): string
+    {
+        return implode('', array_slice(file($file) ?: [], -25)) . "(all of it: $file)";
+    }
+
+    /** The command line of Drupal: "dr" of the core since 12, Drush before. */
+    public function drush(array $lane, ?string $db = null): array
+    {
+        if ($this->hasDr($lane)) {
+            return [["{$lane['dir']}/vendor/bin/dr"], $lane['dir'], $this->env($lane, $db)];
+        }
+
+        return [["{$lane['dir']}/vendor/bin/drush", '--root=' . $this->docroot($lane)], $lane['dir'], $this->env($lane, $db)];
+    }
+
+    private function yes(array $lane): string
+    {
+        return $this->hasDr($lane) ? '-n' : '-y';
+    }
+
+    // Drupal 11 has "dr" too, but only Drush 15 gives it "php:eval".
+    private function hasDr(array $lane): bool
+    {
+        return version_compare($this->version($lane), '12', '>=');
+    }
+
+    public function docroot(array $lane): string
+    {
+        return rtrim("{$lane['dir']}/{$this->conf['docroot']}", '/');
+    }
+
+    // Code
+
+    public function add(array $lane): void
+    {
+        $git = ['git', '-C', "$this->root/repo.git"];
+        $dir = $lane['dir'];
+
+        if (!is_dir($dir)) {
+            $branch = $lane['branch'] ?? "lane/{$lane['name']}";
+            $has = $this->run([...$git, 'show-ref', '--verify', '--quiet', "refs/heads/$branch"]) === 0;
+            $base = $lane['from'] === null
+                ? ($lane['base'] ?? 'HEAD')
+                : ($this->lane($lane['from'])['branch'] ?? "lane/{$lane['from']}");
+            $this->must([...$git, 'worktree', 'add', '-q', ...($has ? [$dir, $branch] : ['-b', $branch, $dir, $base])]);
+        }
+
+        // Composer skips its plugins for root, and then the core lands in
+        // vendor/ next to the one in the docroot.
+        if (posix_getuid() === 0 && !getenv('COMPOSER_ALLOW_SUPERUSER')) {
+            throw new Fail('run this as your own user, not as root');
+        }
+
+        $log = "$this->state/log/{$lane['name']}-add.log";
+        file_put_contents($log, '');
+        $env = $this->env($lane);
+        $composer = $this->read(['sh', '-c', 'command -v composer']);
+        $require = $lane['require'] ?? [];
+
+        if (isset($lane['core'])) {
+            foreach (['core-recommended', 'core-composer-scaffold', 'core-project-message'] as $p) {
+                $require["drupal/$p"] = $lane['core'];
+            }
+        }
+
+        $now = json_decode((string) file_get_contents("$dir/composer.json"), true)['require'] ?? [];
+        $drop = array_filter($lane['remove'] ?? [], fn ($p) => isset($now[$p]));
+        $new = array_filter($require, fn ($v, $p) => ($now[$p] ?? null) !== $v, ARRAY_FILTER_USE_BOTH);
+
+        // Composer stops at an update of a scaffold file it cannot write.
+        $this->writable($lane);
+
+        if ($drop) {
+            $this->must([$composer, 'remove', '-n', '--no-update', ...array_values($drop)], $dir, $env, $log);
+        }
+
+        if ($new) {
+            $args = array_map(fn ($p, $v) => "$p:$v", array_keys($new), $new);
+            $this->must([$composer, 'require', '-n', '--no-update', ...$args], $dir, $env, $log);
+        }
+
+        foreach ($lane['allow-plugins'] ?? [] as $p) {
+            $this->must([$composer, 'config', '-n', '--no-plugins', "allow-plugins.$p", 'true'], $dir, $env, $log);
+        }
+
+        // A changed composer.json may also be left by a run that failed.
+        $update = $this->read(['git', 'status', '--porcelain', '--', 'composer.json'], $dir) !== '';
+        $this->must([$composer, ...($update ? ['update', '-W'] : ['install']), '-n', '--no-progress'], $dir, $env, $log);
+
+        // Composer ends with 0 when it was told to skip the plugins that put
+        // the core into the docroot.
+        $this->version($lane) === '-' && throw new Fail("{$lane['name']}: Composer left no Drupal core in " . $this->docroot($lane) . ", see $log");
+
+        // The next lane starts from this branch, so the lock file has to be in
+        // it.  Nothing else of the worktree is committed.
+        $files = ['composer.json', 'composer.lock'];
+        if ($this->read(['git', 'status', '--porcelain', '--', ...$files], $dir) !== '') {
+            $this->must(['git', 'add', '--', ...$files], $dir, null, $log);
+            $this->must(['git', 'commit', '-qm', "Update the code of the lane {$lane['name']}", '--', ...$files], $dir, null, $log);
+        }
+
+        $this->settings($lane);
+        echo "{$lane['name']}: code is ready, Drupal ", $this->version($lane), ", PHP {$lane['php']}\n";
+    }
+
+    private function writable(array $lane): void
+    {
+        $site = $this->docroot($lane) . '/sites/default';
+
+        foreach ([$site, "$site/settings.php", "$site/default.settings.php", "$site/default.services.yml"] as $f) {
+            file_exists($f) && chmod($f, fileperms($f) & 0777 | 0200);
+        }
+    }
+
+    public function version(array $lane): string
+    {
+        $core = @file_get_contents($this->docroot($lane) . '/core/lib/Drupal.php');
+
+        return $core && preg_match("/const VERSION = '([^']+)'/", $core, $m) ? $m[1] : '-';
+    }
+
+    private function settings(array $lane): void
+    {
+        $this->writable($lane);
+        $site = $this->docroot($lane) . '/sites/default';
+        $file = "$site/settings.php";
+        is_file($file) || copy("$site/default.settings.php", $file);
+        $text = (string) file_get_contents($file);
+
+        if (!str_contains($text, 'settings.lanes.php')) {
+            file_put_contents($file, $text . "\nif (file_exists(__DIR__ . '/settings.lanes.php')) {\n  include __DIR__ . '/settings.lanes.php';\n}\n");
+        }
+
+        $salt = "$this->state/salt";
+        is_file($salt) || file_put_contents($salt, bin2hex(random_bytes(32)));
+        is_dir("$site/files") || mkdir("$site/files", 0755, true);
+        is_dir("$this->root/config") || mkdir("$this->root/config");
+        is_dir("$this->root/config/{$lane['name']}") || mkdir("$this->root/config/{$lane['name']}");
+
+        $x = fn ($v) => var_export($v, true);
+        $db = $this->conf['db'] === 'sqlite'
+            ? "['driver' => 'sqlite', 'prefix' => '', 'database' => {$x("$this->state/db/")} . \$lanes_db . '.sqlite']"
+            : "['driver' => 'mysql', 'prefix' => '', 'collation' => 'utf8mb4_general_ci', 'database' => {$x($this->dbname(''))} . \$lanes_db] + "
+              . $x(($this->conf['mysql'] ?? []) + self::MYSQL);
+
+        file_put_contents("$site/settings.lanes.php", <<<PHP
+            <?php
+
+            // Written by "lanes add".  Do not edit and do not commit.
+            // LANES_DB is set when the code of the parent lane prepares the
+            // database of this one.
+            \$lanes_db = getenv('LANES_DB') ?: {$x($lane['name'])};
+            \$databases['default']['default'] = $db;
+            \$settings['hash_salt'] = {$x(file_get_contents($salt))};
+            \$settings['trusted_host_patterns'] = [{$x('^' . preg_quote($this->host($lane['name'])) . '$')}];
+            \$settings['config_sync_directory'] ??= {$x("$this->root/config/{$lane['name']}")};
+
+            PHP);
+
+        // Keep the file out of "git status" without a change to .gitignore.
+        $exclude = "$this->root/repo.git/info/exclude";
+        $have = (string) @file_get_contents($exclude);
+        is_dir(dirname($exclude)) || mkdir(dirname($exclude));
+        str_contains($have, 'settings.lanes.php') || file_put_contents($exclude, "{$have}settings.lanes.php\n");
+    }
+
+    // Databases
+
+    private function dbname(string $lane): string
+    {
+        return 'lanes_' . str_replace('-', '_', $this->conf['name']) . "_$lane";
+    }
+
+    private function mysql(string $tool): array
+    {
+        $my = ($this->conf['mysql'] ?? []) + self::MYSQL;
+        $cnf = "$this->state/my.cnf";
+        // The password goes into a file, the command line is public.
+        // With a socket the host must be "localhost", or the client takes TCP.
+        $at = isset($my['unix_socket'])
+            ? "host=localhost\nsocket=\"{$my['unix_socket']}\"\n"
+            : "host=\"{$my['host']}\"\nport=" . ($my['port'] ?? 3306) . "\n";
+        file_put_contents($cnf, "[client]\n{$at}user=\"{$my['username']}\"\npassword=\"{$my['password']}\"\n");
+        chmod($cnf, 0600);
+
+        foreach ($tool === 'dump' ? ['mariadb-dump', 'mysqldump'] : ['mariadb', 'mysql'] as $bin) {
+            if ($this->read(['sh', '-c', "command -v $bin"]) !== '') {
+                return [$bin, "--defaults-extra-file=$cnf"];
+            }
+        }
+
+        throw new Fail('no mysql or mariadb client in PATH');
+    }
+
+    /** Can this PHP reach the server?  "dr" hides the reason when it cannot. */
+    private function connect(string $version): string
+    {
+        $my = ($this->conf['mysql'] ?? []) + self::MYSQL;
+        $dsn = 'mysql:' . (isset($my['unix_socket']) ? "unix_socket={$my['unix_socket']}" : "host={$my['host']};port=" . ($my['port'] ?? 3306));
+        $code = 'try { $d = new PDO(getenv("LANES_DSN"), getenv("LANES_USER"), getenv("LANES_PASS")); echo "ok ", $d->query("SELECT VERSION()")->fetchColumn(); }'
+            . ' catch (Throwable $e) { echo $e->getMessage(); }';
+        $env = ['LANES_DSN' => $dsn, 'LANES_USER' => $my['username'], 'LANES_PASS' => $my['password']] + getenv();
+        $out = $this->read([$this->php($version), '-r', $code], null, $env);
+
+        return str_starts_with($out, 'ok ') ? substr($out, 3) : throw new Fail("PHP $version cannot use the database server: $out");
+    }
+
+    public function copyDb(string $from, string $to): void
+    {
+        if ($this->conf['db'] === 'sqlite') {
+            class_exists('SQLite3') || throw new Fail(PHP_BINARY . ' runs this tool and has no sqlite3');
+            $src = "$this->state/db/$from.sqlite";
+            is_file($src) || throw new Fail("lane \"$from\" has no database yet: $src");
+            foreach (['', '-wal', '-shm', '-journal'] as $s) {
+                @unlink("$this->state/db/$to.sqlite$s");
+            }
+            // The backup API copies a database in use, page by page.  VACUUM
+            // INTO would need the collations that Drupal defines in PHP.
+            $ok = (new SQLite3($src, SQLITE3_OPEN_READWRITE))->backup(new SQLite3("$this->state/db/$to.sqlite"));
+            $ok || throw new Fail("cannot copy $src");
+
+            return;
+        }
+
+        [$a, $b] = [$this->dbname($from), $this->dbname($to)];
+        $sql = $this->mysql('client');
+        $this->must([...$sql, '-e', "DROP DATABASE IF EXISTS `$b`; CREATE DATABASE `$b` CHARACTER SET utf8mb4"]);
+        $q = fn (array $c) => implode(' ', array_map('escapeshellarg', $c));
+        $this->must(['bash', '-c', 'set -o pipefail; ' . $q([...$this->mysql('dump'), '--single-transaction', '--quick', $a]) . ' | ' . $q([...$sql, $b])]);
+    }
+
+    private function copyFiles(array $from, array $to): void
+    {
+        [$a, $b] = [$this->docroot($from) . '/sites/default/files', $this->docroot($to) . '/sites/default/files'];
+        is_dir($a) || throw new Fail("no $a");
+        // The directory belongs to the lane; "migrate" starts it again.
+        $this->run(['rm', '-rf', "$b.old"]);
+        is_dir($b) && rename($b, "$b.old");
+        // A copy-on-write copy where the file system can: APFS, Btrfs, XFS.
+        $this->must(PHP_OS_FAMILY === 'Darwin' ? ['cp', '-cpR', $a, $b] : ['cp', '-a', '--reflink=auto', $a, $b]);
+        $this->run(['rm', '-rf', "$b.old", "$b/php", "$b/css", "$b/js"]);
+    }
+
+    public function migrate(array $lane): void
+    {
+        $from = $this->lane($lane['from'] ?? throw new Fail("lane \"{$lane['name']}\" has no parent, there is nothing to migrate"));
+        is_dir($lane['dir']) || $this->add($lane);
+        // A step that stops half-way leaves a database that answers requests,
+        // but tells nothing about the new version.
+        @unlink("$this->state/db/{$lane['name']}.done");
+        $log = "$this->state/log/{$lane['name']}-migrate.log";
+        file_put_contents($log, '');
+        $this->conf['db'] === 'sqlite' || $this->connect($lane['php']);
+        $time = [];
+        $step = function (string $what, callable $do) use (&$time): void {
+            $t = microtime(true);
+            $do();
+            $time[$what] = round(microtime(true) - $t, 1);
+        };
+
+        $step('copy', function () use ($from, $lane): void {
+            $this->copyDb($from['name'], $lane['name']);
+            $this->copyFiles($from, $lane);
+        });
+
+        // The new core has no code for the extensions it dropped, so they are
+        // uninstalled by the old code in the copied database.
+        $step('prepare', function () use ($from, $lane, $log): void {
+            [$drush, $dir, $env] = $this->drush($from, $lane['name']);
+            foreach ($lane['prepare'] ?? [] as $cmd) {
+                if (is_string($cmd)) {
+                    $cmd = ['php:script', realpath("$this->root/$cmd") ?: throw new Fail("no $cmd")];
+                }
+                $this->must([...$drush, ...$cmd, $this->yes($from)], $dir, $env, $log);
+            }
+        });
+
+        $step('check', fn () => $this->missing($from, $lane));
+
+        $step('update', function () use ($lane, $log): void {
+            [$drush, $dir, $env] = $this->drush($lane);
+            $this->must([...$drush, 'updatedb', $this->yes($lane)], $dir, $env, $log);
+            $this->must([...$drush, 'cache:rebuild'], $dir, $env, $log);
+        });
+
+        [$drush, $dir, $env] = $this->drush($lane);
+        // "dr" has no "updatedb:status", so ask the update system itself.
+        $code = 'require_once DRUPAL_ROOT . "/core/includes/install.inc"; require_once DRUPAL_ROOT . "/core/includes/update.inc";'
+            . ' drupal_load_updates(); print json_encode((object) (update_get_update_list()'
+            . ' + \Drupal::service("update.post_update_registry")->getPendingUpdateInformation()));';
+        $left = json_decode($this->read([...$drush, 'php:eval', $code], $dir, $env), true)
+            ?? throw new Fail("{$lane['name']}: cannot read the list of updates");
+        // Drupal lists the extensions with no pending update too.
+        $left = array_filter($left, fn ($u) => !empty($u['pending']));
+        $left && throw new Fail("{$lane['name']}: updates left: " . implode(', ', array_keys($left)));
+        touch("$this->state/db/{$lane['name']}.done");
+        echo "{$lane['name']}: migrated from {$from['name']}, Drupal ", $this->version($lane), ' (',
+            implode(', ', array_map(fn ($k, $v) => "$k $v s", array_keys($time), $time)), ")\n";
+    }
+
+    /** Refuse the update when the new code lacks an enabled extension. */
+    private function missing(array $from, array $lane): void
+    {
+        [$drush, $dir, $env] = $this->drush($from, $lane['name']);
+        $code = 'print json_encode(array_keys(\\Drupal::config("core.extension")->get("module") + \\Drupal::config("core.extension")->get("theme")));';
+        $on = json_decode($this->read([...$drush, 'php:eval', $code], $dir, $env), true)
+            ?? throw new Fail("cannot read the extensions of {$from['name']}");
+        $have = [];
+        $web = $this->docroot($lane);
+        $skip = new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($web, FilesystemIterator::SKIP_DOTS),
+            fn ($f) => !$f->isDir() || !in_array($f->getFilename(), ['files', 'node_modules', 'vendor', 'tests', 'src'], true));
+        foreach (new RecursiveIteratorIterator($skip) as $f) {
+            str_ends_with($f->getFilename(), '.info.yml') && $have[] = $f->getBasename('.info.yml');
+        }
+        if ($miss = array_diff($on, $have)) {
+            throw new Fail("{$lane['name']}: enabled in {$from['name']}, but not in the new code: " . implode(', ', $miss)
+                . "\nUninstall them in \"prepare\", or add the packages that replace them to \"require\".");
+        }
+    }
+
+    // FreeUnit
+
+    public function unitConf(): array
+    {
+        $routes = ['main' => []];
+        $apps = [];
+
+        foreach ($this->order() as $name) {
+            $lane = $this->lane($name);
+            $web = $this->docroot($lane);
+            if (!is_file("$web/index.php")) {
+                continue;
+            }
+
+            $routes['main'][] = ['match' => ['host' => $this->host($name)], 'action' => ['pass' => "routes/$name"]];
+            // The rules of andypost/ddev-freeunit, freeunit/drupal.json.
+            $routes[$name] = [
+                ['match' => ['uri' => ['!*/.well-known/*', '*/.*', '/vendor/*', '/sites/*/settings*.php', '/sites/*/private/*',
+                    '/sites/*/files/private/*',
+                    '~(?i)\.(engine|inc|install|make|module|po|profile|sh|theme|tpl|twig|xtmpl|ya?ml|[^/.]*sql|sqlite|bak|orig|save|swo|swp)$',
+                    '*~', '~(?i)/(composer\.(json|lock)|package(-lock)?\.json|yarn\.lock|web\.config)$']],
+                    'action' => ['return' => 404]],
+                ['match' => ['uri' => ['/index.php', '/index.php/*', '/update.php', '/update.php/*', '/core/install.php',
+                    '/core/install.php/*', '/core/rebuild.php']],
+                    'action' => ['pass' => "applications/$name/direct"]],
+                ['match' => ['uri' => '~(?i)\.php(/|$)'], 'action' => ['return' => 404]],
+                ['action' => ['share' => "$web\$uri", 'fallback' => ['pass' => "applications/$name/index"]]],
+            ];
+            $apps[$name] = [
+                'type' => "php {$lane['php']}",
+                'processes' => ['max' => 4, 'spare' => 0, 'idle_timeout' => 300],
+                'environment' => ['LANES_DB' => $name],
+                'options' => ['admin' => ($lane['ini'] ?? []) + ['memory_limit' => '256M']]
+                    + (isset($lane['ini_file']) ? ['file' => $lane['ini_file']] : []),
+                'targets' => ['direct' => ['root' => "$web/"], 'index' => ['root' => "$web/", 'script' => 'index.php']],
+            ];
+        }
+
+        $routes['main'][] = ['action' => ['share' => "$this->state/www\$uri", 'index' => 'index.html']];
+
+        return [
+            'settings' => ['http' => ['max_body_size' => 134217728]],
+            'listeners' => ["127.0.0.1:{$this->conf['port']}" => ['pass' => 'routes/main']],
+            'routes' => $routes,
+            'applications' => $apps ?: new stdClass(),
+        ];
+    }
+
+    // The path of a Unix socket has at most 103 bytes on macOS, and a project
+    // may be deep, so the socket lives in a private directory under /tmp.
+    private function socket(): string
+    {
+        $dir = '/tmp/lanes-' . posix_getuid();
+        is_dir($dir) || mkdir($dir, 0700);
+        $s = lstat($dir);
+        if ($s['uid'] !== posix_getuid() || ($s['mode'] & 0170777) !== 0040700) {
+            throw new Fail("$dir is not a private directory of yours");
+        }
+
+        return "$dir/" . substr(sha1($this->root), 0, 12) . '.sock';
+    }
+
+    public function api(string $method, string $path, ?string $body = null): array
+    {
+        $c = curl_init("http://localhost$path");
+        curl_setopt_array($c, [CURLOPT_UNIX_SOCKET_PATH => $this->socket(), CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true]
+            + ($body === null ? [] : [CURLOPT_POSTFIELDS => $body]));
+        $r = curl_exec($c);
+
+        return [curl_getinfo($c, CURLINFO_RESPONSE_CODE), $r === false ? curl_error($c) : $r];
+    }
+
+    public function unitd(): string
+    {
+        $bin = $this->conf['unitd'] ?? $this->read(['sh', '-c', 'command -v unitd']);
+
+        return is_executable($bin) ? $bin : throw new Fail('no unitd in PATH: install FreeUnit or set "unitd" in lanes.json');
+    }
+
+    public function pid(): ?int
+    {
+        $pid = (int) @file_get_contents("$this->state/unit/unit.pid");
+
+        return $pid > 0 && posix_kill($pid, 0) && $this->api('GET', '/status')[0] === 200 ? $pid : null;
+    }
+
+    public function up(): void
+    {
+        if ($this->pid() !== null) {
+            $this->reload();
+
+            return;
+        }
+
+        $u = "$this->state/unit";
+        $sock = $this->socket();
+        @unlink($sock);
+        is_dir("$u/state") || mkdir("$u/state", 0700);
+        @unlink("$u/state/conf.json");
+        $this->must([$this->unitd(), '--control', "unix:$sock", '--pid', "$u/unit.pid", '--log', "$u/unit.log",
+            '--statedir', "$u/state", '--tmpdir', '/tmp', '--user', posix_getpwuid(posix_getuid())['name'],
+            '--group', posix_getgrgid(posix_getgid())['name']]);
+
+        for ($i = 0; $this->api('GET', '/status')[0] !== 200; $i++) {
+            $i < 100 || throw new Fail("unitd does not answer\n" . self::tail("$u/unit.log"));
+            usleep(100000);
+        }
+
+        $this->reload();
+    }
+
+    public function reload(): void
+    {
+        [$code, $text] = $this->api('PUT', '/config', json_encode($this->unitConf(), JSON_UNESCAPED_SLASHES));
+        $code === 200 || throw new Fail("FreeUnit refused the configuration: $text\n" . self::tail("$this->state/unit/unit.log"));
+        $this->status();
+    }
+
+    public function down(): void
+    {
+        $pid = $this->pid();
+
+        if ($pid === null) {
+            echo "FreeUnit does not run\n";
+
+            return;
+        }
+
+        posix_kill($pid, SIGQUIT);
+        for ($i = 0; posix_kill($pid, 0); $i++) {
+            $i < 100 || throw new Fail("unitd $pid is still there after 10 s");
+            usleep(100000);
+        }
+        echo "stopped\n";
+    }
+
+    public function status(): void
+    {
+        $up = $this->pid() !== null;
+        echo 'FreeUnit ', $up ? 'runs' : 'is down', "\n";
+        foreach ($this->order() as $name) {
+            $lane = $this->lane($name);
+            printf("%-8s Drupal %-10s PHP %-4s %s%s%s\n", $name, $this->version($lane), $lane['php'],
+                $this->ready($lane) ? ($this->old($lane) ? 'OLDER THAN ITS PARENT  ' : '') : 'NOT MIGRATED  ',
+                $lane['from'] === null ? '' : "from {$lane['from']}  ", "http://{$this->host($name)}:{$this->conf['port']}/");
+        }
+    }
+
+    // Comparison
+
+    private function fetch(array $urls): array
+    {
+        $out = [];
+        // One by one: the times are compared, so requests must not compete.
+        foreach ($urls as $key => [$host, $path]) {
+            $c = curl_init("http://$host:{$this->conf['port']}$path");
+            curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60,
+                CURLOPT_RESOLVE => ["$host:{$this->conf['port']}:127.0.0.1"], CURLOPT_PROXY => '']);
+            $body = (string) curl_exec($c);
+            $out[$key] = ['code' => curl_getinfo($c, CURLINFO_RESPONSE_CODE), 'ms' => (int) round(curl_getinfo($c, CURLINFO_TOTAL_TIME) * 1000), 'body' => $body];
+        }
+
+        return $out;
+    }
+
+    /** The visible text of the main part of a page, a line for each piece. */
+    private static function text(string $html): array
+    {
+        if (trim($html) === '') {
+            return [];
+        }
+        $doc = new DOMDocument();
+        @$doc->loadHTML('<?xml encoding="utf-8"?>' . $html);
+        $x = new DOMXPath($doc);
+        foreach (iterator_to_array($x->query('//script|//style|//noscript|//comment()')) as $n) {
+            $n->parentNode->removeChild($n);
+        }
+        $main = $x->query('//main')->item(0) ?? $x->query('//body')->item(0) ?? $doc;
+        $lines = [];
+        foreach ($x->query('.//text()|.//img', $main) as $n) {
+            $t = $n instanceof DOMElement
+                ? '[image: ' . $n->getAttribute('alt') . ']'
+                : trim((string) preg_replace('/\s+/u', ' ', $n->textContent));
+            // "3 min 5 sec ago" differs between any two requests.
+            $t = preg_replace('/\b\d+ (year|month|week|day|hour|min|sec)s?\b( \d+ (month|week|day|hour|min|sec)s?\b)?(?= ago)/', '(time)', $t);
+            $t === '' || $lines[] = $t;
+        }
+
+        return $lines;
+    }
+
+    private static function links(string $html, string $host): array
+    {
+        $doc = new DOMDocument();
+        @$doc->loadHTML($html ?: '<p>');
+        $out = [];
+        foreach ($doc->getElementsByTagName('a') as $a) {
+            $u = parse_url($a->getAttribute('href'));
+            if ($u !== false && ($u['host'] ?? $host) === $host && str_starts_with($u['path'] ?? '', '/')
+                && !preg_match('~^/(user/(logout|login)|sites|core)|/feed$|\.[a-z0-9]{2,4}$~', $u['path'])) {
+                $out[$u['path']] = true;
+            }
+        }
+
+        return array_keys($out);
+    }
+
+    /** What the database holds, by the API of Drupal, not by its tables. */
+    private function counts(array $lane): array
+    {
+        [$drush, $dir, $env] = $this->drush($lane);
+        $code = '$r = []; foreach (\Drupal::entityTypeManager()->getDefinitions() as $id => $d) {'
+            . ' if ($d instanceof \Drupal\Core\Entity\ContentEntityTypeInterface) {'
+            . ' $r[$id] = (int) \Drupal::entityTypeManager()->getStorage($id)->getQuery()->accessCheck(FALSE)->count()->execute(); } }'
+            . ' ksort($r); print json_encode($r);';
+
+        return json_decode($this->read([...$drush, 'php:eval', $code], $dir, $env), true) ?? [];
+    }
+
+    public function compare(array $paths): int
+    {
+        $this->pid() ?? throw new Fail('FreeUnit is down: run "lanes up"');
+        $names = array_values(array_filter($this->order(), fn ($n) => $this->ready($this->lane($n))));
+        if ($skip = array_diff($this->order(), $names)) {
+            echo 'not migrated, so not compared: ', implode(', ', $skip), "\n";
+        }
+        $base = $names[0];
+        $paths = $paths ?: ($this->conf['compare'] ?? []);
+
+        if (!$paths) {
+            // The first pages that a guest reaches from the front page.
+            $paths = ['/'];
+            for ($i = 0; $i < count($paths) && count($paths) < 25; $i++) {
+                $page = $this->fetch([[$this->host($base), $paths[$i]]])[0]['body'];
+                $paths = array_values(array_unique([...$paths, ...self::links($page, $this->host($base))]));
+            }
+            $paths = array_slice($paths, 0, 25);
+        }
+
+        $rows = [];
+        $bad = 0;
+        foreach ($paths as $path) {
+            // The first round fills the caches, the second one is measured.
+            $this->fetch(array_map(fn ($n) => [$this->host($n), $path], $names));
+            $got = array_combine($names, $this->fetch(array_map(fn ($n) => [$this->host($n), $path], $names)));
+            $want = self::text($got[$base]['body']);
+            foreach ($names as $n) {
+                $have = self::text($got[$n]['body']);
+                $r = ['code' => $got[$n]['code'], 'ms' => $got[$n]['ms'],
+                    'gone' => self::minus($want, $have), 'new' => self::minus($have, $want)];
+                // Texts change between major versions, a person has to judge
+                // them.  A changed status code is a failure.
+                $bad += $r['code'] !== $got[$base]['code'] ? 1 : 0;
+                $rows[$path][$n] = $r;
+            }
+        }
+
+        $counts = [];
+        foreach ($names as $n) {
+            $counts[$n] = $this->counts($this->lane($n));
+        }
+
+        printf("%-28s", 'page');
+        foreach ($names as $n) {
+            printf('%-24s', $n);
+        }
+        echo "\n";
+        foreach ($rows as $path => $row) {
+            printf("%-28s", mb_strimwidth($path, 0, 27, '~'));
+            foreach ($row as $r) {
+                printf('%-24s', "{$r['code']} {$r['ms']}ms" . ($r['gone'] || $r['new'] ? ' -' . count($r['gone']) . ' +' . count($r['new']) : ' ='));
+            }
+            echo "\n";
+        }
+
+        $lost = 0;
+        foreach (array_unique(array_merge(...array_map('array_keys', array_values($counts)))) as $type) {
+            // A type that is gone with its module held nothing if it was empty.
+            $v = array_map(fn ($c) => $c[$type] ?? 0, $counts);
+            if (count(array_unique($v)) > 1) {
+                $lost++;
+                echo "entities $type: ", implode(', ', array_map(fn ($n, $c) => "$n $c", array_keys($v), $v)), "\n";
+            }
+        }
+        $lost || print("entities: the same number of each type in every lane\n");
+        $this->report($names, $rows, $counts);
+        echo "report: http://{$this->conf['name']}.localhost:{$this->conf['port']}/\n";
+
+        return $bad + $lost ? 1 : 0;
+    }
+
+    /** Lines of $a that $b does not have, with repeats counted. */
+    private static function minus(array $a, array $b): array
+    {
+        $n = array_count_values($b);
+
+        $out = [];
+        foreach ($a as $line) {
+            if (($n[$line] ?? 0) > 0) {
+                $n[$line]--;
+            } else {
+                $out[] = $line;
+            }
+        }
+
+        return $out;
+    }
+
+    private function report(array $names, array $rows, array $counts): void
+    {
+        $e = fn ($s) => htmlspecialchars((string) $s, ENT_QUOTES);
+        $h = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>' . $e($this->conf['name']) . ': lanes</title><style>'
+            . ':root{color-scheme:light dark}body{font:15px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:76rem;padding:0 1rem}'
+            . 'table{border-collapse:collapse;width:100%;margin:1rem 0 2rem}th,td{text-align:left;vertical-align:top;padding:.45rem .7rem;border-bottom:1px solid #8884}'
+            . '.bad{color:#c62828;font-weight:600}small{opacity:.7}ul{margin:.3rem 0;padding-left:1rem;font-size:13px}'
+            . '@media(prefers-color-scheme:dark){.bad{color:#ff8a80}}</style>'
+            . '<h1>' . $e($this->conf['name']) . '</h1><table><tr><th>Page';
+        foreach ($names as $n) {
+            $lane = $this->lane($n);
+            $h .= "<th><a href=\"http://{$this->host($n)}:{$this->conf['port']}/\">" . $e($n) . '</a><br><small>Drupal ' . $e($this->version($lane)) . ', PHP ' . $e($lane['php']) . '</small>';
+        }
+        $base = $names[0];
+        foreach ($rows as $path => $row) {
+            $h .= '<tr><td>' . $e($path);
+            foreach ($row as $n => $r) {
+                $h .= '<td><a href="' . $e("http://{$this->host($n)}:{$this->conf['port']}$path") . '"' . ($r['code'] !== $row[$base]['code'] ? ' class="bad"' : '') . ">{$r['code']}</a> <small>{$r['ms']} ms</small>";
+                foreach (['gone' => 'Lost', 'new' => 'New'] as $k => $label) {
+                    if ($r[$k]) {
+                        $h .= '<details><summary' . ($k === 'gone' ? ' class="bad"' : '') . ">$label: " . count($r[$k]) . '</summary><ul><li>' . implode('<li>', array_map($e, array_slice($r[$k], 0, 40))) . '</ul></details>';
+                    }
+                }
+            }
+        }
+        $h .= '</table><h2>Entities</h2><table><tr><th>Type<th>' . implode('<th>', array_map($e, $names));
+        foreach (array_unique(array_merge(...array_map('array_keys', array_values($counts)))) as $type) {
+            $v = array_map(fn ($n) => $counts[$n][$type] ?? 0, $names);
+            $h .= '<tr' . (count(array_unique($v)) > 1 ? ' class="bad"' : '') . '><td>' . $e($type) . '<td>' . implode('<td>', $v);
+        }
+        file_put_contents("$this->state/www/index.html", "$h</table>\n");
+    }
+
+    public function doctor(): int
+    {
+        $bad = 0;
+        $say = function (string $what, callable $do) use (&$bad): void {
+            try {
+                echo 'ok    ', $what, ': ', $do(), "\n";
+            } catch (Fail $e) {
+                $bad++;
+                echo 'FAIL  ', $what, ': ', $e->getMessage(), "\n";
+            }
+        };
+
+        foreach (['git', 'composer'] as $t) {
+            $say($t, fn () => $this->read(['sh', '-c', "command -v $t"]) ?: throw new Fail('not in PATH'));
+        }
+        $say('unitd', fn () => $this->unitd());
+        foreach (array_unique(array_column($this->conf['lanes'], 'php')) as $v) {
+            $say("PHP $v", function () use ($v) {
+                $php = $this->php($v);
+                $have = array_map('strtolower', explode("\n", $this->read([$php, '-m'])));
+                $need = ['curl', 'dom', 'gd', 'mbstring', 'pdo_' . $this->conf['db'], 'simplexml', 'tokenizer', 'xml'];
+                $miss = array_diff($need, $have);
+
+                return $miss ? throw new Fail("$php has no " . implode(', ', $miss)) : $php;
+            });
+            $this->conf['db'] === 'sqlite' || $say("database from PHP $v", fn () => $this->connect($v));
+        }
+        $say('PHP modules of FreeUnit', function () {
+            $this->pid() ?? throw new Fail('run "lanes up" first, then the modules are checked');
+            $php = json_decode($this->api('GET', '/status/modules/php')[1], true) ?? [];
+            $have = array_map(fn ($m) => preg_replace('/^(\d+\.\d+).*/', '$1', $m['version']), isset($php['version']) ? [$php] : $php);
+            $miss = array_diff(array_unique(array_column($this->conf['lanes'], 'php')), $have);
+
+            return $miss ? throw new Fail('FreeUnit has no module for PHP ' . implode(', ', $miss)) : implode(', ', $have);
+        });
+
+        return $bad ? 1 : 0;
+    }
+}
+
+function main(array $argv): int
+{
+    // The PHP that runs this file may be another one than that of any lane.
+    $miss = array_filter(['curl', 'dom', 'mbstring', 'posix'], fn ($e) => !extension_loaded($e));
+    if ($miss) {
+        throw new Fail(PHP_BINARY . ' runs this tool and has no ' . implode(', ', $miss));
+    }
+
+    $cmd = $argv[1] ?? '';
+    $args = array_slice($argv, 2);
+
+    if ($cmd === '' || $cmd === 'help' || $cmd === '--help' || $cmd === '-h') {
+        echo USAGE;
+
+        return $cmd === '' ? 2 : 0;
+    }
+
+    $l = new Lanes();
+
+    switch ($cmd) {
+        case 'init':
+            isset($args[0]) || throw new Fail('lanes init REPO');
+            is_dir("$l->root/repo.git") && throw new Fail('repo.git is here already');
+            $l->must(['git', 'clone', '-q', '--bare', $args[0], 'repo.git']);
+            // A bare clone keeps no remote branches; "git fetch" needs this.
+            $l->must(['git', '-C', 'repo.git', 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+
+            return 0;
+
+        case 'add':
+            $l->add($l->lane($args[0] ?? null));
+
+            return 0;
+
+        case 'migrate':
+            $l->migrate($l->lane($args[0] ?? null));
+
+            return 0;
+
+        case 'chain':
+            $order = $l->order();
+            $at = isset($args[0]) ? (int) array_search($l->lane($args[0])['name'], $order, true) : 0;
+            foreach (array_slice($order, $at) as $name) {
+                $lane = $l->lane($name);
+                $l->add($lane);
+                $lane['from'] === null || $l->migrate($lane);
+            }
+
+            return 0;
+
+        case 'drush':
+            [$drush, $dir, $env] = $l->drush($l->lane(array_shift($args)));
+
+            return $l->run([...$drush, ...$args], $dir, $env);
+
+        case 'composer':
+            $lane = $l->lane(array_shift($args));
+
+            return $l->run(['composer', ...$args], $lane['dir'], $l->env($lane));
+
+        case 'compare':
+            return $l->compare($args);
+
+        case 'doctor':
+            return $l->doctor();
+
+        case 'up':
+        case 'down':
+        case 'reload':
+        case 'status':
+            $l->$cmd();
+
+            return 0;
+    }
+
+    fwrite(STDERR, USAGE);
+
+    return 2;
+}
+
+try {
+    exit(main($argv));
+} catch (Fail $e) {
+    fwrite(STDERR, 'lanes: ' . $e->getMessage() . "\n");
+    exit(1);
+}
