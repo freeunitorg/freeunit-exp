@@ -7,7 +7,7 @@
  *   php test/parts.php
  */
 
-use FreeUnit\Worker\{Audit, Environment, Front, Globals, Limits, Loop, Part, Reload, Statics};
+use FreeUnit\Worker\{Audit, Databases, Environment, Front, Globals, Limits, Loop, Part, Reload, Statics};
 
 require dirname(__DIR__) . '/autoload.php';
 
@@ -128,6 +128,24 @@ $loop->handle(function () use (&$big) {
 });
 same('Limits: memory', FALSE, $loop->handle(fn() => 0));
 unset($big);
+// An answer 500 ends the process, other errors are meant.
+foreach ([[500, TRUE, FALSE], [500, FALSE, TRUE], [503, TRUE, TRUE]] as [$status, $errors, $goesOn]) {
+  $loop = new Loop([new Limits(errors: $errors)]);
+  $loop->handle(fn() => http_response_code($status));
+  same("Limits: $status", $goesOn, $loop->handle(fn() => http_response_code(200)));
+}
+
+// Databases: closes after the start and after each request, or the process ends.
+$closed = 0;
+$loop = new Loop([new Databases(function () use (&$closed) {
+  if (++$closed === 3) {
+    throw new RuntimeException('lost');
+  }
+})]);
+same('Databases', [TRUE, 1, TRUE, 2, FALSE, 3], [
+  $loop->handle(fn() => 0), $closed, $loop->handle(fn() => 0), $closed, $loop->handle(fn() => 0), $closed,
+]);
+same('Databases: reason', 'cannot close a database connection: lost', $loop->leave);
 
 // Reload: a changed, a new and a removed file each end the process.
 $dir = sys_get_temp_dir() . '/fu-app-' . getmypid();

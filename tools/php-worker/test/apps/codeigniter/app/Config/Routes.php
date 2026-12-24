@@ -9,3 +9,4 @@ $routes->get('rename', 'Probe::rename');
 $routes->get('page', 'Probe::page');
 $routes->get('go', 'Probe::go');
 $routes->get('boom', 'Probe::boom');
+$routes->get('db/(:segment)', 'Database::probe/$1');

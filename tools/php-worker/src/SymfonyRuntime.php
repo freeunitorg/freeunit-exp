@@ -14,9 +14,13 @@ use Symfony\Component\Runtime\SymfonyRuntime as Runtime;
  */
 final class SymfonyRuntime extends Runtime {
 
+  /** For the parts, which clean up between two requests. */
+  public static ?KernelInterface $kernel = NULL;
+
   public function getRunner(?object $application): RunnerInterface {
     if ($application instanceof KernelInterface) {
       $application->boot();
+      self::$kernel = $application;
     }
     return parent::getRunner($application);
   }

@@ -6,6 +6,13 @@
 
 It needs PHP on the command line with the extension curl, and a FreeUnit with
 the PHP worker mode.  Without a directory it tests only the demo application.
+
+With DATABASES it tests instead what requests leave in database connections.
+The databases must be empty ones for this test: it cuts all connections of the
+user.  The value is one or more URLs with a space between them:
+
+    pgsql://user:password@127.0.0.1:5432/name?serverVersion=16
+    mysql://user:password@127.0.0.1:3306/name?serverVersion=10.11.14-MariaDB
 """
 
 import concurrent.futures
@@ -19,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = [os.environ.get('PHP', 'php'), HERE + '/../bin/fu-worker']
@@ -93,11 +101,32 @@ class Visitor:
         return r.status, body
 
 
-def check(classic, worker, requests, audit=None):
+def database(url, persistent):
+    """The settings of one database for all three frameworks."""
+    u = urllib.parse.urlsplit(url)
+    pg = u.scheme == 'pgsql'
+    return {
+        'DATABASE_URL': url,
+        'DB_CONNECTION': u.scheme,
+        'DB_URL': url.split('?')[0],
+        'DB_PERSISTENT': str(int(persistent)),
+        'database.default.DBDriver': 'Postgre' if pg else 'MySQLi',
+        'database.default.hostname': u.hostname,
+        'database.default.port': str(u.port),
+        'database.default.username': u.username,
+        'database.default.password': u.password,
+        'database.default.database': u.path[1:],
+        'database.default.charset': 'utf8' if pg else 'utf8mb4',
+        'database.default.DBCollat': '' if pg else 'utf8mb4_general_ci',
+        'database.default.pConnect': str(persistent).lower(),
+    }
+
+
+def check(classic, worker, requests, audit=None, ignore=None):
     cmd = TOOL + ['check'] + [f'http://127.0.0.1:{ports[n]}'
                               for n in (classic, worker)] + [requests]
     # CodeIgniter prints the time and the memory of each page.
-    cmd.append(r'--ignore=~Page rendered in .*~')
+    cmd.append(f'--ignore=~Page rendered in .*{ignore or ""}~')
     if audit:
         cmd.append(f'--audit={audit}')
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -225,11 +254,24 @@ own_limits = {'FRANKENPHP_LOOP_MAX': '0', 'MAX_REQUESTS': '1000000'}
 dev = {'symfony': {'APP_ENV': 'dev', 'APP_DEBUG': '1'}, 'laravel': {},
        'codeigniter': {}}
 
+databases = {url.split(':')[0]: url
+             for url in os.environ.get('DATABASES', '').split()}
+
 for name in names:
     with open(f'{apps}/{name}/unit.json') as f:
         made = json.load(f)
     php = made['applications']['worker']
     routes = made['routes']['worker']
+    for kind, url in databases.items():
+        add(f'{name}-{kind}-classic', {
+            **made['applications']['classic'],
+            'environment': database(url, False)}, made['routes']['classic'])
+        for keep in '', '-persistent':
+            add(f'{name}-{kind}{keep}-worker', {
+                **php, 'processes': 1,
+                'environment': database(url, bool(keep))}, routes)
+    if databases:
+        continue
     env = {**own_limits}
     add(f'{name}-classic', made['applications']['classic'],
         made['routes']['classic'])
@@ -242,21 +284,8 @@ for name in names:
     add(f'{name}-reload', {**php, 'processes': 1, 'environment': {
         'FU_WORKER_DEV': '1', **dev[name]}}, routes)
 
-os.mkdir(tmp + '/state')
-unitd = subprocess.Popen([
-    os.environ['UNITD'], '--no-daemon', '--control', f'unix:{tmp}/control',
-    '--pid', tmp + '/pid', '--log', tmp + '/log', '--statedir',
-    tmp + '/state', '--modulesdir', os.environ['MODULES']],
-    start_new_session=True)
-try:
-    for _ in range(50):
-        if os.path.exists(tmp + '/control'):
-            break
-        time.sleep(0.1)
-    status, text = control('PUT', '/config', json.dumps(config))
-    if status != 200:
-        sys.exit(text)
 
+def test_all():
     code, text = check('demo-classic', 'demo-naive',
                        HERE + '/demo/requests.txt', tmp + '/naive.log')
     places = ['Cart::$items', 'Cart::$user', 'hits() static $n',
@@ -296,6 +325,61 @@ try:
                'nobody', 'somebody')
         reload('symfony-reload', '/state', root + '/src/AppBundle.php',
                'Berlin', 'Paris')
+
+
+def recovers(name, worker, path):
+    """The database cuts all connections: at most one error may follow."""
+    v = Visitor(worker)
+    before = v.get(path)[0]
+    Visitor(name + '-classic').get('/db/cut')
+    after = [v.get(path)[0] for _ in range(4)]
+    report([before] + after[1:] == [200] * 4 and after[0] in (200, 500),
+           f'{worker}: {path} is {before}, after a cut {after}')
+
+
+def test_databases():
+    with open(HERE + '/apps/database.txt') as f:
+        lines = f.readlines()
+    # Persistent connections keep all but the transaction, in both modes.
+    kept = tmp + '/persistent.txt'
+    with open(kept, 'w') as f:
+        f.writelines(line for line in lines if not re.search(
+            '/(settings|temporary|lock|cut)$', line))
+    for name in names:
+        for kind in databases:
+            name_kind = f'{name}-{kind}'
+            for keep, file in (('', HERE + '/apps/database.txt'),
+                               ('-persistent', kept)):
+                worker = f'{name_kind}{keep}-worker'
+                # MySQL forgets the mode that the framework sets once, when
+                # PHP takes a persistent connection again; so in classic mode.
+                code, text = check(name_kind + '-classic', worker, file,
+                                   ignore=keep and '|"mode":"[^"]*"')
+                report(code == 0, f'{worker}: {text.strip()}')
+                recovers(name_kind, worker, '/db/state')
+            if name == 'symfony':
+                recovers(name_kind, name_kind + '-worker', '/db/held')
+
+
+os.mkdir(tmp + '/state')
+unitd = subprocess.Popen([
+    os.environ['UNITD'], '--no-daemon', '--control', f'unix:{tmp}/control',
+    '--pid', tmp + '/pid', '--log', tmp + '/log', '--statedir',
+    tmp + '/state', '--modulesdir', os.environ['MODULES']],
+    start_new_session=True)
+try:
+    for _ in range(50):
+        if os.path.exists(tmp + '/control'):
+            break
+        time.sleep(0.1)
+    status, text = control('PUT', '/config', json.dumps(config))
+    if status != 200:
+        sys.exit(text)
+
+    if databases:
+        test_databases()
+    else:
+        test_all()
     alerts = [line for line in open(tmp + '/log') if '[alert]' in line]
     report(not alerts, f'log: {len(alerts)} alerts {alerts[:3]}')
 finally:

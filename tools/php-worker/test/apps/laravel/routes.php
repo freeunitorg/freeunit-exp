@@ -38,3 +38,29 @@ Route::get('/page', fn () => Illuminate\Support\Facades\Blade::render(
 ));
 Route::get('/go', fn () => redirect()->route('state')->with('notice', 'moved'));
 Route::get('/boom', fn () => throw new RuntimeException('boom'));
+if (env('DB_PERSISTENT')) {
+    config([
+        'database.connections.pgsql.options' => [PDO::ATTR_PERSISTENT => true],
+        'database.connections.mysql.options' => [PDO::ATTR_PERSISTENT => true],
+    ]);
+}
+Route::get('/db/{what}', function (string $what) {
+    require_once base_path('database.php');
+    $db = Illuminate\Support\Facades\DB::connection();
+    $found = probeDatabase(
+        $what,
+        $db->getDriverName() === 'pgsql',
+        fn ($sql) => $db->unprepared($sql),
+        fn ($sql) => $db->select($sql),
+        fn () => $db->beginTransaction(),
+    );
+    if ($what === 'state') {
+        // A transaction that Laravel takes for open would delay it for ever.
+        $db->afterCommit(function () use (&$found) {
+            $found[] = 'after commit';
+        });
+        $found[] = $db->transactionLevel();
+    }
+
+    return $found;
+});

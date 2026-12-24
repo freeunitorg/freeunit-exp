@@ -1,0 +1,20 @@
+# What one visitor leaves in the database connection, the next must not see.
+/db/setup
+/db/state
+/db/begin
+/db/state
+/db/raw
+/db/state
+/db/error
+/db/state
+/db/settings
+/db/state
+/db/temporary
+/db/temporary
+/db/lock
+/db/state
+/db/cut
+/db/state
+/db/begin
+/db/begin
+/db/state

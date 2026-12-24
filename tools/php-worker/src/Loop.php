@@ -18,6 +18,9 @@ final class Loop {
   /** Requests that this process has served. */
   public int $requests = 0;
 
+  /** The status of the last answer. */
+  public int $status = 0;
+
   private static ?self $installed = NULL;
 
   /** @param Part[] $parts */
@@ -68,6 +71,7 @@ final class Loop {
         }
       }
       $app();
+      $this->status = (int) http_response_code();
     });
   }
 

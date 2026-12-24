@@ -1,0 +1,7 @@
+# test/server.py sets both in "environment".
+parameters:
+    env(DATABASE_URL): 'sqlite:///:memory:'
+    env(DB_PERSISTENT): '0'
+doctrine:
+    dbal:
+        persistent: '%env(bool:DB_PERSISTENT)%'

@@ -57,9 +57,10 @@ defines on top of `unit_handle_request()`. No file of a framework is changed.
 | --- | --- |
 | `Front` | names `index.php` in `$_SERVER`, as classic mode does |
 | `Environment` | puts back ini settings, time zone, locale, umask, directory, environment, multibyte and libxml settings, error handlers, the seed of `mt_rand()` |
+| `Databases` | closes the database connections of Symfony, Laravel or CodeIgniter |
 | `Statics` | puts back static properties and `static $x` variables |
 | `Globals` | puts back global variables |
-| `Limits` | collects cycles, ends a process above half of `memory_limit` |
+| `Limits` | collects cycles, ends a process above half of `memory_limit` or after an answer 500 |
 | `Reload` | development only, with `FU_WORKER_DEV=1` in `environment`: an edit is in the next answer |
 | `Audit` | test sites only: logs each state that one request leaves for the next |
 
@@ -68,6 +69,46 @@ up their own objects, and keep services in static properties on purpose.
 
 A part of your own extends `FreeUnit\Worker\Part` and has up to three functions:
 `boot()` after the start, `before()` in each request, `after()` between two.
+
+## Databases
+
+The workers of the frameworks keep a database connection open for the next
+visitor. CodeIgniter rolls back the transactions that it knows of; Symfony and
+Laravel leave this to the application. Without the part `Databases` the test
+below showed all of this:
+
+- A transaction that one request leaves open goes on in the next one. MariaDB
+  then saved rows that no request had committed: the next `BEGIN` commits them.
+- `SET`, locks and temporary tables stay for the next visitor.
+- When a query failed inside such a transaction on PostgreSQL, or the connection
+  was lost during one, each later request of that Laravel process was a 500.
+
+`Databases` closes the connections after each request, as classic mode does, and
+the framework connects again when it needs to. With PostgreSQL this costs much of
+the gain. Persistent connections of PHP give it back (PHP 8.3, one client, the
+database on the same machine):
+
+| Page with two queries, median | classic | worker | worker, persistent |
+| --- | --- | --- | --- |
+| Symfony, PostgreSQL | 6.9 ms | 4.9 ms | 1.5 ms |
+| Laravel, PostgreSQL | 13.0 ms | 7.0 ms | 3.2 ms |
+| CodeIgniter, PostgreSQL | 7.9 ms | 7.1 ms | 3.9 ms |
+| Symfony, MariaDB | 3.2 ms | 1.3 ms | 1.1 ms |
+| Laravel, MariaDB | 7.4 ms | 3.0 ms | 2.8 ms |
+| CodeIgniter, MariaDB | 4.7 ms | 3.9 ms | 3.6 ms |
+
+Turn them on with `persistent: true` under `doctrine.dbal`, with
+`PDO::ATTR_PERSISTENT => true` in `options` of Laravel's connection, or with
+`pConnect` in CodeIgniter. The transaction is still rolled back. `SET`, locks and
+temporary tables stay in the connection, as they do in classic mode with
+persistent connections, so do not use the two together.
+
+After a restart of the database a persistent connection, or a service that holds
+the PDO object itself, can give one 500 in each process. `Limits` then replaces
+the process; without that the service failed for ever.
+
+Own code needs `Databases` only for a connection that it opens before the loop:
+`new Databases(fn() => $db->close())`.
 
 ## What to know
 
@@ -98,6 +139,10 @@ test routes change the time zone, ini settings, the locale and error handlers.
 - Load, 3000 requests of 8 visitors, 4 processes, each replaced after 200
   requests: no failed request, no answer for the wrong visitor. The answers of
   the frameworks were small, under 1 KB.
+- Databases, `test/apps/database.txt` with PostgreSQL 16 and MariaDB 10.11: open
+  transactions, errors in them, `SET`, locks, temporary tables, all connections
+  cut. 38 comparisons for each framework and database, and 28 with persistent
+  connections: 0 differences. Without the parts between 2 and 30 of them differ.
 - Memory of one process over 3000 requests: 4 KB of growth or less after the
   first 1000.
 - Hot reload of code and templates: 10 edits in a row, each in the next answer.
@@ -114,13 +159,17 @@ Median time of the 36 requests, one client, PHP 8.5:
 
 The gain is the start of the framework, so a heavy page gains less.
 
-Not checked: databases, queues, uploads, streamed answers, thread-safe PHP,
-PHP 8.2, Symfony 8, Yii, real applications with many packages.
+Not checked: MySQL itself, SQLite, Redis, queues, uploads, streamed answers,
+thread-safe PHP, PHP 8.2, Symfony 8, Yii, real applications with many packages.
 
 ## Tests
 
 ```shell
 php test/parts.php                  # the parts and init, no server needed
 sh test/apps.sh /tmp/apps           # makes the three projects, needs Composer
-UNITD=/path/to/unitd MODULES=/path/to/modules python3 test/server.py /tmp/apps
+export UNITD=/path/to/unitd MODULES=/path/to/modules
+python3 test/server.py /tmp/apps
+# Empty databases: the test cuts all connections of this user.
+DATABASES='pgsql://user:password@127.0.0.1:5432/name?serverVersion=16' \
+    python3 test/server.py /tmp/apps
 ```
