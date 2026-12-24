@@ -107,7 +107,7 @@ Latency of one HTTP/1.1 client, microseconds, median of 3 runs:
 | 100 B, full load | 584 | 1513 | 97 | 531 |
 
 This is the one real gain of a separate thread: a busy HTTP/3 core adds 0.1 to
-0.4 ms to the median of its HTTP/1 neighbours on the engine. More router threads
+0.5 ms to the median of its HTTP/1 neighbours on the engine. More router threads
 could give a similar relief without the hop, but that was not measured.
 
 ## Several router threads (ngtcp2, OpenSSL 3.5, inside `unitd`)
