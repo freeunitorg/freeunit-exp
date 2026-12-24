@@ -29,10 +29,10 @@ index 647459a..7d246f6 100644
  fi
 diff --git a/src/nxt_h3lab.c b/src/nxt_h3lab.c
 new file mode 100644
-index 0000000..43bc913
+index 0000000..b8e3a9d
 --- /dev/null
 +++ b/src/nxt_h3lab.c
-@@ -0,0 +1,972 @@
+@@ -0,0 +1,1257 @@
 +
 +/*
 + * HTTP/3 lab, not for production.  Runs a QUIC backend (see lab.h) in the
@@ -45,16 +45,27 @@ index 0000000..43bc913
 + *                 comes back through a locked list and an eventfd;
 + *   thread-local  the same thread, but it answers itself.
 + *
++ * With NXT_H3LAB_WORKERS=<n> each of the first n router engines has a backend
++ * and a UDP socket of its own, all on one port (SO_REUSEPORT).  Byte 0 of
++ * each connection ID that we give out is the number of the worker.
++ *
 + * Environment:
 + *
 + *   NXT_H3LAB_PORT, _CERT, _KEY, _MODE
-+ *   NXT_H3LAB_CPU, _ENGINE_CPU   pin the own thread, the router engine thread
++ *   NXT_H3LAB_CPU, _ENGINE_CPU   pin the own thread, the router engine thread;
++ *                                worker n is on this CPU + n
 + *   NXT_H3LAB_GSO, _GRO, _BUDGET
 + *   NXT_H3LAB_MS=1               the own loop rounds its timers up to 1 ms
 + *   NXT_H3LAB_BIAS=<ms>          engine mode: a timer may expire that early,
 + *                                0 by default; see h3_timer_set()
 + *   NXT_H3LAB_YIELD=queue|poll   engine mode: how to go on after the budget,
 + *                                see h3_more()
++ *   NXT_H3LAB_STEER              who gets a datagram, with several workers:
++ *                  hash        the kernel, by addresses and ports
++ *                  bpf         the worker from the connection ID, see h3_steer()
++ *                  wrong       always another worker than that; to measure
++ *   NXT_H3LAB_FORWARD=0          drop a datagram of another worker instead of
++ *                                passing it on
 + *   NXT_H3LAB_STATS_TRIGGER      when this file appears, statistics are added
 + *                                to the statistics file, then it is removed
 + *   NXT_H3LAB_STATS_FILE         default: the trigger name + ".json"
@@ -65,6 +76,7 @@ index 0000000..43bc913
 +
 +#include <lab.h>
 +
++#include <linux/filter.h>
 +#include <pthread.h>
 +#include <sched.h>
 +#include <semaphore.h>
@@ -72,6 +84,9 @@ index 0000000..43bc913
 +
 +
 +#define H3_STATS_INTERVAL  200
++
++#define H3_WORKERS_MAX     16
++#define H3_PARCEL_SIZE     65536
 +
 +
 +typedef enum {
@@ -97,7 +112,23 @@ index 0000000..43bc913
 +               "h3_hop_t does not fit into lab_req_t.host");
 +
 +
++/* Datagrams on the way to another worker. */
++
 +typedef struct {
++    nxt_work_t          work;
++    size_t              used;
++    _Alignas(16) u_char  data[H3_PARCEL_SIZE];
++} h3_parcel_t;
++
++
++typedef struct {
++    struct sockaddr_in  from;
++    uint32_t            size;
++} h3_parcel_item_t;
++
++
++typedef struct {
++    int                 worker;
 +    h3_mode_t           mode;
 +    lab_srv_t           *srv;
 +    lab_conf_t          conf;
@@ -137,6 +168,13 @@ index 0000000..43bc913
 +    uint64_t            hop_max;
 +    uint64_t            answered;
 +
++    /* Several workers; used by the backend's thread only. */
++    uint8_t             forward;         /* 1 bit */
++    h3_parcel_t         *parcels[H3_WORKERS_MAX];
++    uint64_t            foreign;         /* Datagrams of other workers. */
++    uint64_t            fwd_in;          /* Datagrams from other workers. */
++    uint64_t            fwd_posts;
++
 +    nxt_timer_t         stats_timer;
 +    const char          *trigger;
 +    char                stats_file[1024];
@@ -149,6 +187,11 @@ index 0000000..43bc913
 +
 +static void h3_start(nxt_task_t *task, void *obj, void *data);
 +static void h3_engine_start(nxt_task_t *task);
++static int h3_steer(int fd, const char *steer, int workers);
++static void h3_foreign(void *arg, int worker, const uint8_t *p, size_t len,
++    const void *from);
++static void h3_parcels_post(void);
++static void h3_parcel_handler(nxt_task_t *task, void *obj, void *data);
 +static void h3_engine_request(void *arg, lab_req_t *req);
 +static void h3_engine_action(nxt_task_t *task, void *obj, void *data);
 +static void h3_engine_flush(nxt_task_t *task, void *obj, void *data);
@@ -173,31 +216,143 @@ index 0000000..43bc913
 +static void h3_stats_timer(nxt_task_t *task, void *obj, void *data);
 +static void h3_dump(const char *tag);
 +static void h3_exit(void);
++static void h3_worker_exit(void);
 +static void h3_engine_exit(nxt_task_t *task, void *obj, void *data);
 +static int h3_env(const char *name, int value);
 +static void h3_pin(nxt_task_t *task, int cpu);
 +
 +
-+static nxt_h3lab_t        h3lab;
++static nxt_h3lab_t        h3_workers[H3_WORKERS_MAX];
++static nxt_atomic_t       h3_nworkers;
++
++/* The worker of this thread. */
++static __thread nxt_h3lab_t  *h3_self;
++
++#define h3lab  (*h3_self)
++
 +static const char *const  h3_modes[] = { "engine", "thread", "thread-local" };
 +
 +
 +void
 +nxt_h3lab_start(nxt_event_engine_t *engine)
 +{
-+    static nxt_bool_t  started;
++    int          i, n, max, port;
++    const char   *steer;
++    nxt_task_t   *task;
++    nxt_h3lab_t  *h;
 +
-+    if (started || getenv("NXT_H3LAB_PORT") == NULL) {
++    if (getenv("NXT_H3LAB_PORT") == NULL) {
 +        return;
 +    }
 +
-+    started = 1;
++    n = h3_nworkers;
++    max = nxt_min(h3_env("NXT_H3LAB_WORKERS", 1), H3_WORKERS_MAX);
 +
-+    h3lab.engine = engine;
++    for (i = 0; i < n; i++) {
++        if (h3_workers[i].engine == engine) {
++            return;
++        }
++    }
 +
-+    nxt_work_set(&h3lab.start_work, h3_start, &engine->task, NULL, NULL);
++    if (n >= max) {
++        return;
++    }
 +
-+    nxt_event_engine_post(engine, &h3lab.start_work);
++    task = (nxt_thread())->task;
++
++    if (lab_util_init() != 0) {
++        nxt_alert(task, "h3lab: no memory for the body");
++        return;
++    }
++
++    h = &h3_workers[n];
++
++    h->worker = n;
++    h->engine = engine;
++    h->conf.worker = n;
++    h->conf.workers = max;
++
++    /*
++     * The sockets are bound here, on one thread, because their order is the
++     * number that the BPF program returns.
++     */
++
++    port = h3_env("NXT_H3LAB_PORT", 0);
++
++    h->conf.fd = lab_udp_socket(port, max > 1);
++
++    if (h->conf.fd == -1) {
++        nxt_alert(task, "h3lab: no UDP socket on port %d %E", port, nxt_errno);
++        return;
++    }
++
++    steer = getenv("NXT_H3LAB_STEER");
++
++    if (n == 0 && max > 1 && steer != NULL && strcmp(steer, "hash") != 0
++        && h3_steer(h->conf.fd, steer, max) != 0)
++    {
++        nxt_alert(task, "h3lab: steering \"%s\" failed %E", steer, nxt_errno);
++        return;
++    }
++
++    h3_nworkers = n + 1;
++
++    nxt_work_set(&h->start_work, h3_start, &engine->task, h, NULL);
++
++    nxt_event_engine_post(engine, &h->start_work);
++}
++
++
++/*
++ * The kernel gives a datagram to the socket whose number the program returns,
++ * and falls back to its hash if there is no such socket.  The connection ID
++ * has the number itself, not a value to take modulo the number of sockets, so
++ * connections stay where they are when a socket is added.  A connection ID
++ * that a client has chosen for its first packets has a random byte there:
++ * mostly the hash decides, and otherwise any worker is good, as long as it is
++ * always the same one.
++ */
++
++static int
++h3_steer(int fd, const char *steer, int workers)
++{
++    struct sock_filter  bpf[] = {
++        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 0),
++        BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 0x80, 0, 2),
++        /* A long header: flags, version, length of the ID, ID. */
++        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 6),
++        BPF_STMT(BPF_RET | BPF_A, 0),
++        /* A short header: flags, ID. */
++        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 1),
++        BPF_STMT(BPF_RET | BPF_A, 0),
++    };
++    struct sock_filter  wrong[] = {
++        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 0),
++        BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 0x80, 0, 2),
++        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 6),
++        BPF_STMT(BPF_RET | BPF_A, 0),
++        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 1),
++        BPF_STMT(BPF_ALU | BPF_ADD | BPF_K, 1),
++        BPF_STMT(BPF_ALU | BPF_MOD | BPF_K, workers),
++        BPF_STMT(BPF_RET | BPF_A, 0),
++    };
++    struct sock_fprog   prog;
++
++    if (strcmp(steer, "bpf") == 0) {
++        prog.len = nxt_nitems(bpf);
++        prog.filter = bpf;
++
++    } else if (strcmp(steer, "wrong") == 0) {
++        prog.len = nxt_nitems(wrong);
++        prog.filter = wrong;
++
++    } else {
++        nxt_errno = EINVAL;
++        return -1;
++    }
++
++    return setsockopt(fd, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &prog,
++                      sizeof(prog));
 +}
 +
 +
@@ -208,6 +363,7 @@ index 0000000..43bc913
 +    const char   *mode, *file;
 +    nxt_h3lab_t  *h;
 +
++    h3_self = obj;
 +    h = &h3lab;
 +
 +    h->engine_thread = pthread_self();
@@ -236,17 +392,8 @@ index 0000000..43bc913
 +    h->conf.gro = h3_env("NXT_H3LAB_GRO", 1);
 +    h->conf.rx_budget = h3_env("NXT_H3LAB_BUDGET", 16);
 +
-+    if (lab_util_init() != 0) {
-+        nxt_alert(task, "h3lab: no memory for the body");
-+        return;
-+    }
-+
-+    h->conf.fd = lab_udp_socket(port, 0);
-+
-+    if (h->conf.fd == -1) {
-+        nxt_alert(task, "h3lab: no UDP socket on port %d %E", port, nxt_errno);
-+        return;
-+    }
++    h->forward = h3_env("NXT_H3LAB_FORWARD", 1);
++    h->conf.on_foreign = h3_foreign;
 +
 +    h->trigger = getenv("NXT_H3LAB_STATS_TRIGGER");
 +    file = getenv("NXT_H3LAB_STATS_FILE");
@@ -274,7 +421,7 @@ index 0000000..43bc913
 +
 +    h3_pin(task, h3_env("NXT_H3LAB_ENGINE_CPU", -1));
 +
-+    if (h->trigger != NULL) {
++    if (h->trigger != NULL && h->worker == 0) {
 +        h->stats_timer.work_queue = &h->engine->fast_work_queue;
 +        h->stats_timer.handler = h3_stats_timer;
 +        h->stats_timer.task = &h->engine->task;
@@ -290,10 +437,12 @@ index 0000000..43bc913
 +     * The handler runs before the cleanup of the TLS library, which was
 +     * registered earlier, so the thread stops before that.
 +     */
-+    atexit(h3_exit);
++    if (h->worker == 0) {
++        atexit(h3_exit);
++    }
 +
-+    nxt_log(task, NXT_LOG_NOTICE, "h3lab: ready, backend %s, mode %s, port %d",
-+            lab_backend.name, h3_modes[h->mode], port);
++    nxt_log(task, NXT_LOG_NOTICE, "h3lab: ready, backend %s, mode %s, port %d, "
++            "worker %d", lab_backend.name, h3_modes[h->mode], port, h->worker);
 +}
 +
 +
@@ -337,6 +486,122 @@ index 0000000..43bc913
 +    nxt_fd_event_enable_read(engine, &h->event);
 +
 +    h3_engine_after(task);
++}
++
++
++/*
++ * A datagram of another worker's connection.  All of one read go in as few
++ * parcels as possible: a post costs a lock and an eventfd write.
++ */
++
++static void
++h3_foreign(void *arg, int worker, const uint8_t *p, size_t len,
++    const void *from)
++{
++    u_char            *dst;
++    h3_parcel_t       *parcel;
++    h3_parcel_item_t  item;
++
++    h3lab.foreign++;
++
++    if (!h3lab.forward || h3lab.mode != H3_ENGINE || h3lab.stopped
++        || worker >= (int) h3_nworkers)
++    {
++        return;
++    }
++
++    parcel = h3lab.parcels[worker];
++
++    if (parcel != NULL
++        && parcel->used + sizeof(item) + len > H3_PARCEL_SIZE)
++    {
++        h3_parcels_post();
++        parcel = NULL;
++    }
++
++    if (parcel == NULL) {
++        parcel = malloc(sizeof(h3_parcel_t));
++        if (parcel == NULL) {
++            /* A lost datagram for QUIC. */
++            return;
++        }
++
++        parcel->used = 0;
++        h3lab.parcels[worker] = parcel;
++    }
++
++    memcpy(&item.from, from, sizeof(item.from));
++    item.size = len;
++
++    dst = parcel->data + parcel->used;
++    memcpy(dst, &item, sizeof(item));
++    memcpy(dst + sizeof(item), p, len);
++
++    parcel->used += sizeof(item) + len;
++}
++
++
++static void
++h3_parcels_post(void)
++{
++    int                 i;
++    h3_parcel_t         *parcel;
++    nxt_event_engine_t  *engine;
++
++    for (i = 0; i < H3_WORKERS_MAX; i++) {
++        parcel = h3lab.parcels[i];
++
++        if (parcel == NULL) {
++            continue;
++        }
++
++        h3lab.parcels[i] = NULL;
++        h3lab.fwd_posts++;
++
++        engine = h3_workers[i].engine;
++
++        parcel->work.next = NULL;
++        nxt_work_set(&parcel->work, h3_parcel_handler, &engine->task, parcel,
++                     NULL);
++
++        nxt_event_engine_post(engine, &parcel->work);
++    }
++}
++
++
++/* Runs on the engine of the connections. */
++
++static void
++h3_parcel_handler(nxt_task_t *task, void *obj, void *data)
++{
++    u_char            *p, *end;
++    h3_parcel_t       *parcel;
++    h3_parcel_item_t  item;
++
++    parcel = obj;
++
++    /* Without a backend: it did not start yet, or it is stopped. */
++
++    if (h3_self != NULL && h3lab.srv != NULL && !h3lab.stopped) {
++        p = parcel->data;
++        end = p + parcel->used;
++
++        while (p < end) {
++            memcpy(&item, p, sizeof(item));
++            p += sizeof(item);
++
++            h3lab.fwd_in++;
++            lab_backend.inject(h3lab.srv, p, item.size, &item.from);
++
++            p += item.size;
++        }
++
++        lab_backend.flush(h3lab.srv);
++
++        h3_engine_after(task);
++    }
++
++    free(parcel);
 +}
 +
 +
@@ -418,6 +683,8 @@ index 0000000..43bc913
 +        h3lab.more++;
 +        h3_more(task);
 +    }
++
++    h3_parcels_post();
 +
 +    h3_engine_after(task);
 +}
@@ -643,7 +910,7 @@ index 0000000..43bc913
 +        return;
 +    }
 +
-+    err = pthread_create(&h->thread, NULL, h3_thread, NULL);
++    err = pthread_create(&h->thread, NULL, h3_thread, h);
 +    if (err != 0) {
 +        nxt_alert(task, "h3lab: pthread_create() failed %E", err);
 +        lab_backend.destroy(h->srv);
@@ -664,6 +931,7 @@ index 0000000..43bc913
 +    nxt_h3lab_t    *h;
 +    struct pollfd  pfd;
 +
++    h3_self = data;
 +    h = &h3lab;
 +
 +    h3_pin(NULL, h3_env("NXT_H3LAB_CPU", -1));
@@ -908,13 +1176,15 @@ index 0000000..43bc913
 +
 +    n = h->answered ? h->answered * 1e3 : 1;
 +
-+    fprintf(stderr, "{\"tag\":\"%s-host\",\"mode\":\"%s\",\"bias\":%d,"
++    fprintf(stderr, "{\"tag\":\"%s-host\",\"worker\":%d,\"foreign\":%lu,"
++            "\"fwd_in\":%lu,\"fwd_posts\":%lu,\"mode\":\"%s\",\"bias\":%d,"
 +            "\"yield\":\"%s\",\"answered\":%lu,\"inflight\":%lu,"
 +            "\"hop_in_avg_us\":%.1f,\"hop_out_avg_us\":%.1f,"
 +            "\"hop_max_us\":%.1f,\"wakes\":%lu,\"more\":%lu,"
 +            "\"timer_early\":%lu,\"timer_direct\":%lu,"
 +            "\"h3_thread_cpu\":%.3f,\"engine_thread_cpu\":%.3f}\n",
-+            tag, h3_modes[h->mode], h->bias, h->yield_poll ? "poll" : "queue",
++            tag, h->worker, h->foreign, h->fwd_in, h->fwd_posts,
++            h3_modes[h->mode], h->bias, h->yield_poll ? "poll" : "queue",
 +            h->answered, h->inflight, h->hop_in / n, h->hop_out / n,
 +            h->hop_max / 1e3, h->wakes, h->more, h->early, h->direct,
 +            h->mode == H3_ENGINE ? 0 : h3_thread_cpu(pthread_self()),
@@ -934,6 +1204,21 @@ index 0000000..43bc913
 +
 +static void
 +h3_exit(void)
++{
++    int  i;
++
++    for (i = 0; i < (int) h3_nworkers; i++) {
++        h3_self = &h3_workers[i];
++
++        if (h3lab.srv != NULL) {
++            h3_worker_exit();
++        }
++    }
++}
++
++
++static void
++h3_worker_exit(void)
 +{
 +    struct timespec  ts;
 +
@@ -996,7 +1281,7 @@ index 0000000..43bc913
 +    }
 +
 +    CPU_ZERO(&set);
-+    CPU_SET(cpu, &set);
++    CPU_SET(cpu + h3lab.worker, &set);
 +
 +    err = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
 +
@@ -1024,7 +1309,7 @@ index 0000000..e117174
 +
 +#endif /* _NXT_H3LAB_H_INCLUDED_ */
 diff --git a/src/nxt_router.c b/src/nxt_router.c
-index 0a4f182..2551f5f 100644
+index 0a4f182..b58ac73 100644
 --- a/src/nxt_router.c
 +++ b/src/nxt_router.c
 @@ -25,6 +25,9 @@
@@ -1037,20 +1322,24 @@ index 0a4f182..2551f5f 100644
  
  #if (NXT_HAVE_OTEL)
  #define NXT_OTEL_BATCH_DEFAULT     128
-@@ -5911,6 +5914,18 @@ nxt_router_engines_post(nxt_router_t *router, nxt_router_temp_conf_t *tmcf)
+@@ -5911,6 +5914,22 @@ nxt_router_engines_post(nxt_router_t *router, nxt_router_temp_conf_t *tmcf)
  
          recf++;
      }
 +
 +#if (NXT_H3LAB)
 +    /*
-+     * The first engine is never deleted.  It has jobs only if the
++     * The first engine is never deleted.  An engine has jobs only if the
 +     * configuration has or had listeners.
 +     */
 +    recf = tmcf->engines->elts;
 +
-+    if (tmcf->engines->nelts != 0 && recf->jobs != NULL) {
-+        nxt_h3lab_start(recf->engine);
++    for (n = tmcf->engines->nelts; n != 0; n--) {
++        if (recf->jobs != NULL && recf->action != NXT_ROUTER_ENGINE_DELETE) {
++            nxt_h3lab_start(recf->engine);
++        }
++
++        recf++;
 +    }
 +#endif
  }

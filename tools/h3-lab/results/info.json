@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "machine": "cloud VM, 4 cores, Xeon 2.1 GHz, kernel 6.18.44-fc-v5705",
   "unit": "f4c3d9de91e0657464e5ea6eb2fbcd3986386738",
-  "unitd_patch_sha256": "d6720370f3f1e52a7d3d92bcc15e4afa3fc483bd3f54a953271b043723bfac01",
+  "unitd_patch_sha256": "17db55441f0218d5791b2f96577a64e4d6ff86b61d6661a1974475723c64cb51",
   "h2load_patch_sha256": "a6195e308296d2b88172268c9ca7edce77979efedcb97c946d998ae1a7358a0f",
   "sources": {
     "ossl35": "openssl-3.5.10 938b2b47eb2a7c2d12fd0f23aa14b560249883ca",
@@ -12,5 +12,7 @@
     "nghttp3": "v1.20.0 e06a4e9d4e40880e396484c29db30413ac0ffaba",
     "nghttp2": "v1.72.0 f3ba7e87e1c7fa901030199c88bb519ce8f56151"
   },
-  "wasm": "versions are in wasm/Cargo.lock"
+  "wasm": "versions are in wasm/Cargo.lock",
+  "unitd_patch_sha256_before_workers": "d6720370f3f1e52a7d3d92bcc15e4afa3fc483bd3f54a953271b043723bfac01",
+  "note": "workers_*.jsonl were measured with unitd_patch_sha256; all other rows with the patch of commit 2d16c58 (..._before_workers)."
 }

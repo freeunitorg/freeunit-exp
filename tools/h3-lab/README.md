@@ -17,7 +17,11 @@ feature, and nothing here goes into a release.
 3. **The WASM sandbox costs 1.2 to 2.2 times the CPU** of the same Rust code, if the
    host does the encryption. With encryption inside the sandbox, a 1 MB file costs
    8 times more.
-4. The engine needs three things: a timer without bias, a clock finer than
+4. **Several router threads work with one UDP socket for each** (`SO_REUSEPORT`), if
+   the connection ID names the thread and a small BPF program reads it. With the
+   hash of the kernel alone, connections hang when a client's address changes, and
+   also when `listen_threads` grows. Two threads give about twice the requests.
+5. The engine needs three things: a timer without bias, a clock finer than
    `CLOCK_MONOTONIC_COARSE`, and a limit on work per event (see
    "Where the engine did not fit").
 
@@ -104,7 +108,61 @@ Latency of one HTTP/1.1 client, microseconds, median of 3 runs:
 
 This is the one real gain of a separate thread: a busy HTTP/3 core adds 0.1 to
 0.4 ms to the median of its HTTP/1 neighbours on the engine. More router threads
-give a similar relief without the hop, but that was not measured.
+could give a similar relief without the hop, but that was not measured.
+
+## Several router threads (ngtcp2, OpenSSL 3.5, inside `unitd`)
+
+Each router engine has a backend and a UDP socket of its own, all on one port.
+Byte 0 of every connection ID that the server gives out is the number of the
+engine. Three ways to bring a datagram to the engine that has its connection:
+
+- **hash**: the kernel picks the socket by addresses and ports;
+- **bpf**: a program of six instructions (`h3_steer()` in the patch) returns that
+  byte, and the kernel falls back to the hash if there is no such socket. This is
+  the normal case for the first packets, whose ID the client has chosen;
+- **forward**: hash, but an engine that gets a datagram of another one passes it
+  on with `nxt_event_engine_post()`, all of one read together.
+
+64 clients, 50 requests per second each, for 5 seconds. "Answered" is the share of
+the requests that such clients should get through; a stuck connection sends no more.
+Medians of 3 runs:
+
+| | client addresses change each second | | `listen_threads` goes from 1 to 2 | |
+|---|---|---|---|---|
+| | answered | at the wrong engine | answered | at the wrong engine |
+| hash, foreign datagrams dropped | 75 % | 942 | 72 % | 406 |
+| hash, forwarded | 100 % | 22142 | 100 % | 18430 |
+| bpf, foreign datagrams dropped | 100 % | 0 | 100 % | 0 |
+
+The first row flatters the hash: the address changes again after a second, and
+half of the stuck connections come back by chance.
+
+Full load, 64 clients (16 for 1 MB), one core for each engine. Requests per second;
+in brackets, CPU microseconds per request. The numbers of one engine differ from the
+table above, because the clients are more and send fewer requests at once.
+
+| | 100 B | 10 KB | 1 MB |
+|---|---|---|---|
+| 1 engine | 125k (8.0) | 57k (17) | 1058 (937) |
+| 2 engines, hash | 281k (6.6) | 103k (19) | 2050 (971) |
+| 2 engines, bpf | 271k (7.0) | 121k (16) | 2144 (911) |
+| 2 engines, every short-header datagram forwarded | 122k (12.4) | 66k (22) | 752 (1479) |
+
+- The BPF program has no cost that these runs can show. For 100 B the client was
+  at its limit with two engines.
+- The last row sends every datagram to the wrong engine on purpose
+  (`NXT_H3LAB_STEER=wrong`), so it is the worst case: two engines do the work of
+  one. As a safety net for a few datagrams, forwarding is fine; as the way to route,
+  it is not. With 1 MB files it also had a p99 of 0.2 to 0.4 s; the reason was not
+  looked for.
+- The number in the ID must be the engine itself, not a value modulo the number of
+  engines. Otherwise adding an engine moves the old connections.
+- **Not solved: fewer `listen_threads`.** The patch ignores it. A leaving engine must
+  keep its socket until its connections end, while new clients go to the others.
+  The kernel also moves the last socket into the place of a closed one, so only the
+  last engine may leave, or the numbers change.
+- The number of the engine is readable in the ID. It says little with a few engines,
+  but a release should encrypt it (the QUIC-LB draft describes how).
 
 ## Where the engine did not fit
 
@@ -138,8 +196,8 @@ File and line are of FreeUnit `f4c3d9d`.
 
 ## Not measured
 
-Real network cards, more than one router thread, connection migration between
-threads, 0-RTT, request bodies, real applications behind HTTP/3, browsers, ARM.
+Real network cards, more than two router threads, fewer router threads while
+connections are open, 0-RTT, request bodies, real applications behind HTTP/3, browsers, ARM.
 
 ## Run it
 
@@ -154,6 +212,7 @@ sh lab/build-ngtcp2.sh; sh lab/build-ossl.sh; sh wasm/build.sh
 python3 tools/measure.py backends ngtcp2-ossl35,ossl41,rust 3
 python3 tools/measure.py hosts ngtcp2-ossl35 3
 python3 tools/measure.py neighbours 0
+python3 tools/workers.py rebind 3             # also: grow, load
 python3 tools/report.py                      # the tables of this page
 ```
 

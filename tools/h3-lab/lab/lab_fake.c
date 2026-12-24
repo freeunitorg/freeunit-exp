@@ -195,6 +195,6 @@ fake_destroy(lab_srv_t *s)
 
 const lab_backend_t  lab_backend = {
     "fake", fake_create, fake_readable, fake_writable, fake_want_write,
-    fake_deadline, fake_timer, fake_respond, fake_flush, fake_stats,
+    fake_deadline, fake_timer, fake_respond, fake_flush, NULL, fake_stats,
     fake_destroy,
 };

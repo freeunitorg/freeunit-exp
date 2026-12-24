@@ -49,6 +49,14 @@ typedef struct {
     int         rx_budget;             /* datagram batches per readable() call */
     void        (*on_request)(void *arg, lab_req_t *req);
     void        *arg;
+
+    /* Several threads with a socket each on one port (SO_REUSEPORT).  With
+       workers > 1 the first byte of each connection ID is the worker. */
+    int         worker, workers;
+    /* A datagram of a connection of another worker; the memory is valid only
+       during the call.  from is a struct sockaddr_in. */
+    void        (*on_foreign)(void *arg, int worker, const uint8_t *p,
+                    size_t len, const void *from);
 } lab_conf_t;
 
 typedef struct {
@@ -73,6 +81,11 @@ typedef struct {
        flush() sends what respond() queued outside of on_request(). */
     void        (*respond)(lab_srv_t *srv, lab_req_t *req, int status);
     void        (*flush)(lab_srv_t *srv);
+
+    /* A datagram that another worker got; flush() comes after a batch.  NULL
+       if the backend has no workers. */
+    void        (*inject)(lab_srv_t *srv, const uint8_t *p, size_t len,
+                    const void *from);
 
     lab_stats_t *(*stats)(lab_srv_t *srv);
     void        (*destroy)(lab_srv_t *srv);

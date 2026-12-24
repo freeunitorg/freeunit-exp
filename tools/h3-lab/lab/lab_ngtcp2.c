@@ -127,6 +127,18 @@ rnd(lab_srv_t *s, void *p, size_t n)
 }
 
 
+/* A connection ID: random, but with several workers byte 0 is the worker. */
+
+static void
+rnd_cid(lab_srv_t *s, uint8_t *p, size_t n)
+{
+    rnd(s, p, n);
+    if (s->conf.workers > 1) {
+        p[0] = s->conf.worker;
+    }
+}
+
+
 /* The timer heap. */
 
 static void
@@ -478,7 +490,7 @@ q_new_cid(ngtcp2_conn *q, ngtcp2_cid *cid, ngtcp2_stateless_reset_token *token,
 
     (void) q;
     cid->datalen = len;
-    rnd(c->srv, cid->data, len);
+    rnd_cid(c->srv, cid->data, len);
     if (ngtcp2_crypto_generate_stateless_reset_token(token->data,
             c->srv->secret, sizeof(c->srv->secret), cid) != 0
         || cid_add(c, cid) != 0)
@@ -727,7 +739,7 @@ conn_new(lab_srv_t *s, const ngtcp2_pkt_hd *hd, const ngtcp2_path *path,
     }
 
     scid.datalen = SCID_LEN;
-    rnd(s, scid.data, SCID_LEN);
+    rnd_cid(s, scid.data, SCID_LEN);
 
     ngtcp2_settings_default(&set);
     set.initial_ts = now;
@@ -995,6 +1007,13 @@ input(lab_srv_t *s, const uint8_t *p, size_t len, struct sockaddr_in *from,
     c = cid_find(s, vc.dcid, vc.dcidlen);
     if (c == NULL) {
         if (ngtcp2_accept(&hd, p, len) != 0) {
+            /* Not a first packet.  Is it from a connection of another one? */
+            if (s->conf.workers > 1 && vc.dcidlen == SCID_LEN
+                && vc.dcid[0] != s->conf.worker
+                && vc.dcid[0] < s->conf.workers)
+            {
+                s->conf.on_foreign(s->conf.arg, vc.dcid[0], p, len, from);
+            }
             return;
         }
         c = conn_new(s, &hd, &path, now);
@@ -1008,6 +1027,15 @@ input(lab_srv_t *s, const uint8_t *p, size_t len, struct sockaddr_in *from,
         return;
     }
     mark(c);
+}
+
+static void
+ng_inject(lab_srv_t *s, const uint8_t *p, size_t len, const void *from)
+{
+    struct sockaddr_in  sin;
+
+    memcpy(&sin, from, sizeof(sin));
+    input(s, p, len, &sin, lab_now());
 }
 
 static int
@@ -1256,5 +1284,5 @@ ng_create(const lab_conf_t *conf)
 
 const lab_backend_t  lab_backend = {
     LAB_NAME, ng_create, ng_readable, ng_writable, ng_want_write, ng_deadline,
-    ng_timer, ng_respond, write_all, ng_stats, ng_destroy,
+    ng_timer, ng_respond, write_all, ng_inject, ng_stats, ng_destroy,
 };

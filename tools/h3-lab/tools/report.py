@@ -70,6 +70,18 @@ for q in ('p50', 'p99'):
         cells.setdefault((d['size'], d['v']), []).append(p[q])
     table('HTTP/1.1 neighbour: latency %s, us' % q, cells, 0)
 
+bench('workers_load', 'Router threads: requests per second', lambda r: r['req_s'], 0)
+bench('workers_load', 'Router threads: CPU us per request', cpu)
+
+for name, title in (('workers_rebind', 'client addresses change each second'),
+                    ('workers_grow', 'listen_threads goes from 1 to 2')):
+    cells = collections.OrderedDict()
+    for d in rows(name):
+        for key, v in (('answered, %', 100 * d['r']['share']),
+                       ('datagrams at the wrong thread', d['r']['foreign'])):
+            cells.setdefault((d['v'], key), []).append(v)
+    table('Router threads: ' + title, cells, 0)
+
 cells = collections.OrderedDict()
 for d in rows('memory'):
     for line in d['out'].splitlines():

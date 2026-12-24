@@ -4,6 +4,7 @@
 #     MODE  engine|thread|thread-local|off (off: no HTTP/3)
 #     Ports: BASE (HTTP), BASE+1 (HTTPS), BASE+2 (UDP); BASE=15000 by default.
 #     The other words go to the environment of unitd, e.g. NXT_H3LAB_CPU=2.
+#     THREADS=N in the environment: listen_threads, 1 by default.
 # run-unit.sh stats NAME      one more record in run/NAME/stats.json, printed
 # run-unit.sh reconf NAME [N] applies the configuration again, with
 #                             listen_threads N (default 1)
@@ -13,7 +14,7 @@
 set -eu
 
 L=$(cd "$(dirname "$0")" && pwd)
-usage() { sed -n 2,14p "$0"; exit 2; }
+usage() { sed -n 2,15p "$0"; exit 2; }
 [ $# -ge 2 ] || usage
 verb=$1 name=$2; shift 2
 R=$L/run/$name
@@ -92,13 +93,16 @@ start)
     done
     cat "$L/lab/cert.pem" "$L/lab/key.pem" >"$R/bundle.pem"
     api PUT /certificates/lab --data-binary "@$R/bundle.pem"
-    configure 1
+    configure "${THREADS:-1}"
 
     ps -o pid= --ppid "$(cat "$R/pid")" >"$R/tree"
 
     if [ "$mode" != off ]; then
         i=0
-        until grep -q 'h3lab: ready' "$R/unit.log"; do
+        want=$(printf '%s\n' "$@" | sed -n 's/^NXT_H3LAB_WORKERS=//p')
+        want=${want:-1}
+        [ "$want" -le "${THREADS:-1}" ] || want=${THREADS:-1}
+        until [ "$(grep -c 'h3lab: ready' "$R/unit.log")" -ge "$want" ]; do
             i=$((i + 1))
             [ $i -lt 50 ] || { tail "$R/unit.log" >&2; exit 1; }
             sleep 0.1
@@ -143,7 +147,7 @@ stop)
         fi
         sleep 0.1
     done
-    [ -f "$R/stats.json" ] && tail -2 "$R/stats.json"
+    [ -f "$R/stats.json" ] && grep '"tag":"exit' "$R/stats.json"
     grep -E '\[(alert|emerg|crit)\]|Sanitizer' "$R/unit.log" >&2 || :
     echo stopped
     ;;
