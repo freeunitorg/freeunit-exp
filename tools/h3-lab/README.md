@@ -357,7 +357,8 @@ Two things seen on the way that are not about HTTP/3:
 
 - HTTP/1.1, 64 connections, 1 MB files over TLS, router on one core: in some runs about
   half of the connections got no answer for 3 s while the others were served. This is why
-  one run is left out. The cause was not looked for.
+  one run is left out. FreeUnit 1.37.3 does the same, so it does not come from HTTP/2 or
+  from this lab. It is followed up apart from HTTP/3.
 - A PHP process that waits for a slow client ignores SIGTERM, so `unitd` does not stop.
   Seen with plain HTTP/1.1 (`--limit-rate`, a 100 MB answer) and with HTTP/3.
   Not compared with `master`.
@@ -372,6 +373,10 @@ File and line are of FreeUnit `f4c3d9d`.
 2. `src/nxt_time.c:117` reads `CLOCK_MONOTONIC_COARSE`, 4 ms steps on this kernel.
    A 5 ms timer on an idle engine was 2.4 ms late on average, 0.13 ms in the
    private loop (one run each). Under load and with loss it made no visible difference.
+   `CLOCK_MONOTONIC` costs 38 ns a call instead of 7 (TSC clock source), once for
+   each poll. HTTP/1.1 with 32 connections and a 100 B file: 101,000 to 117,000
+   requests per second with the coarse clock, 114,000 to 123,000 with the fine one
+   (4 runs each, in turns, FreeUnit `5790cf36`), so no loss is visible.
 3. `nxt_timer_add()` counts from the time of the last poll, so the timeout must be
    corrected for the work done since.
 4. The engine polls only when its queues are empty. A handler that queues itself
