@@ -6,6 +6,8 @@
 #   run.sh          check, build, measure, clean up
 #   run.sh tls      the same for one question: is HTTP/1 over TLS slower
 #                   because of the split, or because the code lies elsewhere?
+#   run.sh link     and the next one: what in a --h2 build makes it slower,
+#                   the library or our code, when no HTTP/2 is used?
 #   run.sh clean    only clean up, for example after a power cut
 #
 # Everything lives in $WORK (default: work/ beside this file), and the clean-up
@@ -310,6 +312,65 @@ turned() {
 }
 
 
+# A copy of a build whose unitd is linked with other libraries.
+
+relinked() {
+    from=$1
+    name=$2
+    old=$3
+    new=$4
+
+    say "linking $from as $name"
+    cp -a "$WORK/$from" "$WORK/$name"
+
+    (
+        cd "$WORK/$name"
+        rm build/sbin/unitd
+
+        if [ "$name" = h2-stubs ]; then
+            {
+                echo '#include <stdlib.h>'
+                nm -u build/src/nxt_h2proto.o \
+                    | sed -n 's/^ *U \(nghttp2_[a-z0-9_]*\)$/\1/p' \
+                    | sed 's/.*/void &(void) { abort(); }/'
+            } > stubs.c
+            cc -fPIC -w -fno-builtin -c stubs.c -o stubs.o
+        fi
+
+        sed -i "s|$old|$new|" build/Makefile
+        make unitd
+
+        if [ "$name" = h2-stubs ]; then
+            ! ldd build/sbin/unitd | grep nghttp2
+        else
+            ldd build/sbin/unitd | grep nghttp2
+        fi
+    ) > "$WORK/$name.log" 2>&1 || {
+        tail -n 30 "$WORK/$name.log"
+        say "linking $name failed"
+        exit 1
+    }
+}
+
+
+# The same loadable module that a package would ship.
+
+add_module() {
+    say "building the HTTP/2 module of $1"
+
+    (
+        cd "$WORK/$1"
+        ./configure http2
+        make http2
+        ls -l build/lib/unit/modules/http2.proto.so
+    ) > "$WORK/$1-module.log" 2>&1 || {
+        tail -n 30 "$WORK/$1-module.log"
+        say "the module of $1 failed"
+        exit 1
+    }
+}
+
+
 SET=main
 
 case "${1:-run}" in
@@ -323,11 +384,11 @@ case "${1:-run}" in
         ;;
     run)
         ;;
-    tls)
-        SET=tls
+    tls | link)
+        SET=$1
         ;;
     *)
-        sed -n '3,22p' "$0"
+        sed -n '3,24p' "$0"
         exit 2
         ;;
 esac
@@ -348,12 +409,21 @@ trap 'exit 130' INT TERM HUP
 mkdir -p "$WORK"
 : > "$MARK"
 
-build before "$BEFORE"
-
 if [ "$SET" = main ]; then
+    build before "$BEFORE"
     build after "$AFTER" --h2
     BUILT="before $BEFORE, after $AFTER (--h2, NXT_H2P_MAX_REQUESTS 1000000000)"
+elif [ "$SET" = link ]; then
+    build plain "$AFTER_TLS"
+    build h2 "$AFTER_TLS" --h2
+    build h2-module "$AFTER_TLS" --h2-module
+    add_module h2-module
+    relinked plain plain-library '-lcrypto' \
+        '-lcrypto -Wl,--push-state,--no-as-needed -lnghttp2 -Wl,--pop-state'
+    relinked h2 h2-stubs '-lnghttp2' stubs.o
+    BUILT="all $AFTER_TLS; \"http2\" is off in every listener"
 else
+    build before "$BEFORE"
     build after "$AFTER_TLS" --h2
     build after-without-h2 "$AFTER_TLS"
     build old "$AFTER" --h2

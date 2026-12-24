@@ -30,20 +30,43 @@ router's CPU time per request in run 2.
 | HTTP/2 against HTTP/1.1 over TLS, 16 streams: empty / 612 bytes / 100 KB | -80.9 % / -56.1 % / +12.4 % | -46.3 % / -41.2 % / +44.8 % |
 | The same with one stream | +8.7 % / +16.3 % / +20.6 % | +22.3 % / +24.5 % / +66.3 % |
 
-Open: **HTTP/1 over TLS is slower on ARM by about 1.3 us per request**, in
-both runs. The cause is not known. On x86-64 the instructions per request are
-nearly the same, and so are the system calls (counted once with `strace` in a
-cloud container, not by this kit), so the place of the code
-in memory is one guess. In the same run one program differed from itself by
-6.2 % (HTTP/2, 16 streams, empty). `run.sh tls` is made to settle it.
+### What makes HTTP/1 over TLS slower on ARM
 
-Found: **big responses over HTTP/2 took two TLS records per DATA frame**, the
-second one for nine bytes, so 14 `write()` calls for 100 KB instead of 8. The
-commit `68193ffa` of PR 1200 fixes it. The numbers above are from before the
-fix. In a cloud container (median of 7 rounds, noisy) it took 148 us down to
-116 us with one stream, and 123 us down to 105 us with 16; HTTP/1.1 took 81 us
-there. `run.sh tls` measures
-this too.
+`run.sh tls` ran once on each machine (`arm-tls`, `x86-64-tls` in
+[measured/](measured/)). CPU time per request on ARM against "before":
+
+| Build | empty | 612 bytes |
+|---|---|---|
+| before2, the same program: the noise | +0.6 % | +0.4 % |
+| before-turned, another link order | +1.0 % | +1.1 % |
+| after-without-h2, the split without `--h2` | -1.7 % | -1.8 % |
+| after-off, built with `--h2`, `"http2"` off | **+9.8 %** | **+5.2 %** |
+| after, `"http2"` on | **+11.0 %** | **+5.1 %** |
+| after-turned | **+7.5 %** | **+4.4 %** |
+
+So the split costs nothing and the link order is not the cause. The time comes
+with `--h2` at build time, also when no listener uses HTTP/2. On x86-64 no
+build differs above the noise.
+
+It is not work done by our code. With and without `--h2` (x86-64, gcc) only
+three object files differ: the check of the configuration, the start of the
+router, and the version text. Nothing of this runs for a request. What is left
+is that `unitd` loads one more library, or the place of the code and data that
+`--h2` adds. `run.sh link` tells these apart; it has not run on ARM yet.
+
+### Big responses over HTTP/2
+
+A full DATA frame took two TLS records, the second one for nine bytes, so 14
+`write()` calls for 100 KB instead of 8. The commit `68193ffa` of PR 1200 fixes
+it. The first table is from before the fix. With it, 100 KB costs:
+
+| | x86-64 | ARM |
+|---|---|---|
+| against HTTP/2 without the fix, 16 streams / 1 stream | -21.2 % / -21.2 % | -11.7 % / -14.1 % |
+| against HTTP/1.1 over TLS, 16 streams / 1 stream | -8.9 % / -4.2 % | +25.8 % / +40.4 % |
+
+These cells had no second run of the same build, so they have no noise figure.
+The kit measures it now. ARM is still dearer; the reason is not known.
 
 ## Run
 
@@ -51,6 +74,7 @@ this too.
 ./run.sh check    # what is missing; changes nothing
 ./run.sh          # check, build, measure, clean up; about 30 minutes
 ./run.sh tls      # HTTP/1 over TLS and the big HTTP/2 responses; as long
+./run.sh link     # what in a --h2 build slows HTTP/1 over TLS down; 20 minutes
 ./run.sh clean    # only clean up, for example after a power cut
 ```
 
@@ -61,7 +85,7 @@ at the top of `run.sh`.
 ## What it leaves
 
 Two small files in `results-*/`: `report.md` and `rows.json`. The builds
-(about 100 MB, 300 MB for `tls`) are in `work/`, which is removed at the end, also after a
+(about 100 MB, 300 MB for the other modes) are in `work/`, which is removed at the end, also after a
 failure or Ctrl-C. The clean-up stops only its own processes, sets the CPU
 frequency back, and prints what is left and the free disk space.
 
@@ -104,10 +128,25 @@ code explains the difference. If all the "after" builds are slower and
 It also measures 100 KB over HTTP/2 with the fix ("after") and without it
 ("old").
 
+## run.sh link
+
+All builds have the same source, and `"http2"` is off in every listener:
+
+- `plain`: without `--h2`; `plain2` is the same program;
+- `plain-library`: `plain`, but `unitd` also loads `libnghttp2.so`;
+- `h2-stubs`: `--h2`, but with functions that only abort in place of the
+  library (nothing calls them here);
+- `h2-module`: `--h2-module`, the router loads HTTP/2 and the library at start;
+- `h2`: `--h2`.
+
+If `plain-library` is as slow as `h2`, the loaded library is the cause. If
+`h2-stubs` is, it is our code or data. The run also writes `smaps-*.txt`, the
+memory map of the router in every build, with the sizes of the pages.
+
 ## Tested
 
 On x86-64 Linux in a cloud container without hardware counters: a full short
-run of both modes, a stop in the middle, `kill -9` and then `clean`, a failed
+run of all three modes, a stop in the middle, `kill -9` and then `clean`, a failed
 build, and a lock that somebody else has. The main mode ran twice on ARM and
-twice on x86-64 with hardware counters. `run.sh tls` has not run on real
-hardware yet.
+twice on x86-64 with hardware counters. `run.sh tls` ran once on
+both. `run.sh link` has not run on real hardware yet.

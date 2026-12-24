@@ -50,6 +50,20 @@ if SET == 'main':
         for size in SIZES
     }
 
+elif SET == 'link':
+    BUILDS = {
+        'plain': ('plain', False),
+        'plain2': ('plain', False),
+        'plain-library': ('plain-library', False),
+        'h2-stubs': ('h2-stubs', False),
+        'h2-module': ('h2-module', False),
+        'h2': ('h2', False),
+    }
+    PLAN = {
+        ('tls-h1', 'empty'): tuple(BUILDS),
+        ('tls-h1', 'small'): tuple(BUILDS),
+    }
+
 else:
     BUILDS = {
         'before': ('before', False),
@@ -392,7 +406,7 @@ def report(data, info):
     lines = [
         '# HTTP/1 before and after the split, and HTTP/2'
         if SET == 'main'
-        else '# HTTP/1 over TLS: the split or the place of the code?',
+        else '# HTTP/1 over TLS: what makes it slower?',
         '',
         *(f'- {k}: {v}' for k, v in info.items()),
         '',
@@ -469,28 +483,16 @@ def report_h2(data):
     return '\n'.join(lines) + '\n'
 
 
-def report_tls(data):
+def report_pairs(data, pairs):
     lines = [
         '',
-        'Differences inside the rounds: median (lowest..highest).  "before2"',
-        'is the same program as "before", and "after2" as "after": that is the',
-        'noise.  A "turned" build is the same code linked in the opposite',
-        'order.',
+        'Differences inside the rounds: median (lowest..highest).  A name with',
+        'a "2" is the same program as the name without it: that is the noise.',
+        'The README says what the other builds are.',
         '',
         '| protocol | response | build | against | value | difference |',
         '|---|---|---|---|---|---|',
     ]
-
-    pairs = [
-        ('tls-h1', size, name, 'tls-h1', 'before')
-        for size in ('empty', 'small')
-        for name in PLAN['tls-h1', size]
-        if name != 'before'
-    ]
-    for proto in 'h2-16', 'h2-1':
-        pairs.append((proto, 'big', 'after2', proto, 'after'))
-        pairs.append((proto, 'big', 'after', proto, 'old'))
-        pairs.append((proto, 'big', 'after', 'tls-h1', 'after'))
 
     for proto, size, name, base_proto, base in pairs:
         new, old = data[proto, size][name], data[base_proto, size][base]
@@ -502,6 +504,32 @@ def report_tls(data):
                 )
 
     return '\n'.join(lines) + '\n'
+
+
+def report_tls(data):
+    first = next(iter(BUILDS))
+    pairs = [
+        ('tls-h1', size, name, 'tls-h1', first)
+        for size in ('empty', 'small')
+        for name in PLAN['tls-h1', size]
+        if name != first
+    ]
+
+    if SET == 'tls':
+        for proto in 'h2-16', 'h2-1':
+            pairs.append((proto, 'big', 'after2', proto, 'after'))
+            pairs.append((proto, 'big', 'after', proto, 'old'))
+            pairs.append((proto, 'big', 'after', 'tls-h1', 'after'))
+
+    return report_pairs(data, pairs)
+
+
+def save_maps(name, pid):
+    """Where the libraries and the heap lie, and the sizes of their pages."""
+    try:
+        shutil.copyfile(f'/proc/{pid}/smaps', f'{OUT}/smaps-{name}.txt')
+    except OSError as e:
+        print(f'no smaps of {name}: {e}', flush=True)
 
 
 def main():
@@ -536,13 +564,15 @@ def main():
                         row = measure(unit, proto, size, load_cpus)
                         builds = data.setdefault((proto, size), {})
                         builds.setdefault(name, []).append(row)
+                if SET == 'link' and number == 0:
+                    save_maps(name, unit.router)
             finally:
                 unit.stop()
 
         print(f'round {number + 1} of {ROUNDS} done', flush=True)
 
         # Written after every round, so a stopped run leaves its numbers.
-        first = data['tls-h1', 'empty']['before'][0]
+        first = data['tls-h1', 'empty'][next(iter(BUILDS))][0]
         info = {
             'built': BUILT,
             'machine': f'{platform.machine()}, kernel {platform.release()}',
