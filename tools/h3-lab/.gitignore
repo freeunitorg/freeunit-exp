@@ -1,0 +1,13 @@
+/src/
+/build/
+/inst/
+/bin/
+/run/
+/run-client/
+/ub/
+/unit/
+/build-deps.log
+/lab/*.pem
+/wasm/out/
+/wasm/**/target/
+__pycache__/

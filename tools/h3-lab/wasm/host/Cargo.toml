@@ -1,0 +1,19 @@
+[package]
+name = "labhost"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+native = ["h3core/tls", "dep:bytes", "dep:quinn-proto"]
+wasm = ["h3core/tls", "dep:wasmtime"]
+
+[dependencies]
+h3core = { path = "../core" }
+libc = "0.2"
+rustls = { workspace = true, features = ["aws_lc_rs"] }
+bytes = { workspace = true, optional = true }
+quinn-proto = { workspace = true, optional = true }
+wasmtime = { version = "=48.0.12", optional = true, default-features = false, features = ["runtime", "cranelift", "std", "profiling"] }

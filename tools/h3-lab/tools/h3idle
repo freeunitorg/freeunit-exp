@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""h3idle: hold N idle QUIC connections with an HTTP/3 session.
+
+  h3idle [--pid SERVER_PID] [--rate R] [--keepalive-ms K] [--idle-ms I]
+         [--cpus SET] N SECONDS URL        (URL like https://127.0.0.1:P/100)
+
+It runs bin/h2load with a timing script: every connection sends GET URL when
+its handshake is complete and once more SECONDS later.  Between the two it is
+silent.  stdout:
+  READY {...}   all N first answers are here; read smaps_rollup now
+  DONE {...}    after the second answer on every connection
+The second answer is the proof that the connection was still open: h2load
+does not reconnect in this mode, a lost connection is a failed request.
+Exit code 1 when an answer is missing.
+
+--pid: also prints the server's Pss/Rss before, at READY + 1 s and just before
+the end, and the kB per connection.
+
+Idle timeout: the client offers 600 s here (H2LOAD_IDLE_MS; stock h2load: 30 s).
+QUIC uses the smaller value of both sides, so with a server value under SECONDS
+the connections die; then use --keepalive-ms (PING, less than the server's
+value).  A PING makes the server work, so prefer none.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+L = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def mem(pid):
+    r = {}
+    with open(f"/proc/{pid}/smaps_rollup") as f:
+        for line in f:
+            k = line.split()
+            if k[0] in ("Rss:", "Pss:", "Private_Dirty:"):
+                r[k[0][:-1].lower() + "_kb"] = int(k[1])
+    return r
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--pid", type=int)
+    p.add_argument("--rate", type=int, default=1000,
+                   help="new connections per second (default 1000)")
+    p.add_argument("--keepalive-ms", type=int)
+    p.add_argument("--idle-ms", type=int, default=600000)
+    p.add_argument("--cpus")
+    p.add_argument("n", type=int)
+    p.add_argument("seconds", type=float)
+    p.add_argument("url")
+    a = p.parse_args()
+
+    # Connections start over N / rate seconds.  The second request counts from
+    # the connection's own start, so every one is silent for SECONDS, and all
+    # are open together from READY for (SECONDS - ramp).
+    step = min(a.n, max(1, a.rate // 20))
+    ramp = a.n / (step * 20)
+    if a.seconds < ramp + 2:
+        sys.exit(f"h3idle: SECONDS must be over {ramp + 2:.1f} at this rate")
+
+    d = tempfile.mkdtemp(prefix="h3idle-")
+    log, script = d + "/log", d + "/script"
+    with open(script, "w") as f:
+        f.write(f"0\t{a.url}\n{a.seconds * 1000:.0f}\t{a.url}\n")
+    open(log, "w").close()
+
+    env = dict(os.environ, H2LOAD_IDLE_MS=str(a.idle_ms))
+    if a.keepalive_ms:
+        env["H2LOAD_KEEPALIVE_MS"] = str(a.keepalive_ms)
+    cmd = [L + "/bin/h2load", "--h3", "-c", str(a.n), "-t", "1", "-n", "2",
+           "-r", str(step), "--rate-period=50ms",
+           "--timing-script-file=" + script, "--log-file=" + log,
+           "--output-file=" + d + "/out"]
+    if a.cpus:
+        cmd = ["taskset", "-c", a.cpus] + cmd
+    before = mem(a.pid) if a.pid else None
+    t0 = time.monotonic()
+    h = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
+
+    def rows():
+        with open(log) as f:
+            r = [x.split("\t") for x in f.read().split("\n") if x]
+        return len(r), sum(1 for x in r if x[1] == "200")
+
+    res = {"n": a.n, "seconds": a.seconds}
+    err = []
+    got = (0, 0)
+    try:
+        while h.poll() is None:
+            got = rows()
+            if got[0] >= a.n or time.monotonic() - t0 > a.seconds:
+                break
+            time.sleep(0.02)
+        if got[1] < a.n:
+            err.append(f"{got[1]} of {a.n} connections ready")
+        ready = time.monotonic()
+        print("READY", json.dumps({"n": got[1], "after_s": round(ready - t0, 3)}),
+              flush=True)
+        if a.pid and not err:
+            time.sleep(1)
+            m1 = mem(a.pid)
+            time.sleep(max(0, t0 + a.seconds - 0.3 - time.monotonic()))
+            m2 = mem(a.pid)
+            if rows()[0] != a.n:
+                err.append("a second request ran before the memory was read")
+            res.update(before=before, ready=m1, end=m2,
+                       pss_kb_per_conn=round((m1["pss_kb"] - before["pss_kb"]) / a.n, 2),
+                       pss_kb_per_conn_end=round((m2["pss_kb"] - before["pss_kb"]) / a.n, 2))
+        try:
+            h.wait(a.seconds + ramp + 60)
+        except subprocess.TimeoutExpired:
+            err.append("h2load did not end")
+    finally:
+        if h.poll() is None:
+            h.kill()
+        out = h.communicate()[0]
+    got = rows()
+    res["answers"] = got[1]
+    if got[1] != 2 * a.n:
+        err.append(f"{got[1]} of {2 * a.n} answers: connections did not stay open")
+    try:
+        with open(d + "/out") as f:
+            q = json.load(f)["measurements"]["requests"]
+        if q["failed"] or q["errored"] or q["succeeded"] != 2 * a.n:
+            err.append(f"h2load: {q}")
+    except (OSError, ValueError):
+        err.append("h2load wrote no result: " + out[-300:])
+    for f in os.listdir(d):
+        os.unlink(d + "/" + f)
+    os.rmdir(d)
+    res["ok"], res["errors"] = not err, err
+    print("DONE", json.dumps(res), flush=True)
+    sys.exit(bool(err))
+
+
+if __name__ == "__main__":
+    main()
