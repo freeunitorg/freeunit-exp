@@ -107,13 +107,13 @@ python3 test/run.py /usr/sbin/unitd /srv/site/web /srv/new-empty-dir www-data
 commands, the records, 300 runs for memory and leftover processes, a restart of the application and a stop
 of the server during a run, two servers on one database.
 
-All pass on MariaDB and on SQLite.
+All pass on MariaDB and on SQLite, on Ubuntu 26.04 (glibc) and on Alpine 3.25 (musl, PHP 8.5.14, SQLite).
 
 With contributed modules, on SQLite: cron indexed 200 nodes with Search API 1.44.0, and the
 command `advancedqueue:queue:process` of Advanced Queue 1.8.0 ran, with an empty queue. Pathauto 1.16.0,
 Redirect 1.14.0 and Metatag 2.2.8 were installed too.
 
-Not checked: PostgreSQL, thread-safe PHP, musl, jobs longer than a few seconds, more than
+Not checked: PostgreSQL, thread-safe PHP, jobs longer than a few seconds, more than
 one process for the jobs.
 
 ## SQLite and long jobs
@@ -133,8 +133,8 @@ No request failed. For heavy jobs on SQLite use small portions, for example
 ## Known problems
 
 - A stop of the server during a run: the run ends as it should, but its parent may then
-  end with signal 11 instead of a clean exit. The cause is in the server, not in this
-  script, and is handled apart.
+  end with signal 11 instead of a clean exit. The fix is
+  [freeunit#1217](https://github.com/freeunitorg/freeunit/pull/1217).
 - An application that cannot start is started again without a pause until
   [freeunit#919](https://github.com/freeunitorg/freeunit/pull/919) is merged. Look at
   the log after the first start.
