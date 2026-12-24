@@ -16,7 +16,9 @@ HTTP/2 uses the nghttp2 library. Nothing here is a release.
 
 Two runs on each machine, 8 rounds of 5 s: an x86-64 machine with hardware
 counters, and an ARM virtual machine with two CPUs, Alpine and no counters.
-The reports and all the rows are in [measured/](measured/). The table is the
+The reports and all the rows are in [measured/](measured/). Run 1 used the
+first version of the kit (`57ad77a9`) with the same two commits; its JSON does
+not name them. The table is the
 router's CPU time per request in run 2.
 
 | Question | x86-64 | ARM |
@@ -29,16 +31,18 @@ router's CPU time per request in run 2.
 | The same with one stream | +8.7 % / +16.3 % / +20.6 % | +22.3 % / +24.5 % / +66.3 % |
 
 Open: **HTTP/1 over TLS is slower on ARM by about 1.3 us per request**, in
-both runs. The cause is not known. On x86-64 the instructions and the system
-calls per request are nearly the same in both builds, so the place of the code
+both runs. The cause is not known. On x86-64 the instructions per request are
+nearly the same, and so are the system calls (counted once with `strace` in a
+cloud container, not by this kit), so the place of the code
 in memory is one guess. In the same run one program differed from itself by
 6.2 % (HTTP/2, 16 streams, empty). `run.sh tls` is made to settle it.
 
 Found: **big responses over HTTP/2 took two TLS records per DATA frame**, the
 second one for nine bytes, so 14 `write()` calls for 100 KB instead of 8. The
 commit `68193ffa` of PR 1200 fixes it. The numbers above are from before the
-fix. In a cloud container it took 148 us down to 116 us with one stream, and
-123 us down to 105 us with 16; HTTP/1.1 took 81 us there. `run.sh tls` measures
+fix. In a cloud container (median of 7 rounds, noisy) it took 148 us down to
+116 us with one stream, and 123 us down to 105 us with 16; HTTP/1.1 took 81 us
+there. `run.sh tls` measures
 this too.
 
 ## Run

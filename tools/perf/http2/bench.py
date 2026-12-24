@@ -58,16 +58,17 @@ else:
         'after-without-h2': ('after-without-h2', False),
         'after-off': ('after', False),
         'after': ('after', True),
+        'after2': ('after', True),
         'after-turned': ('after-turned', True),
         'old': ('old', True),
     }
-    TLS_H1 = tuple(name for name in BUILDS if name != 'old')
+    TLS_H1 = tuple(name for name in BUILDS if name not in ('after2', 'old'))
     PLAN = {
         ('tls-h1', 'empty'): TLS_H1,
         ('tls-h1', 'small'): TLS_H1,
         ('tls-h1', 'big'): ('after',),
-        ('h2-16', 'big'): ('old', 'after'),
-        ('h2-1', 'big'): ('old', 'after'),
+        ('h2-16', 'big'): ('old', 'after', 'after2'),
+        ('h2-1', 'big'): ('old', 'after', 'after2'),
     }
 
 
@@ -472,8 +473,9 @@ def report_tls(data):
     lines = [
         '',
         'Differences inside the rounds: median (lowest..highest).  "before2"',
-        'is the same program as "before", and a "turned" build is the same',
-        'code linked in the opposite order.',
+        'is the same program as "before", and "after2" as "after": that is the',
+        'noise.  A "turned" build is the same code linked in the opposite',
+        'order.',
         '',
         '| protocol | response | build | against | value | difference |',
         '|---|---|---|---|---|---|',
@@ -486,6 +488,7 @@ def report_tls(data):
         if name != 'before'
     ]
     for proto in 'h2-16', 'h2-1':
+        pairs.append((proto, 'big', 'after2', proto, 'after'))
         pairs.append((proto, 'big', 'after', proto, 'old'))
         pairs.append((proto, 'big', 'after', 'tls-h1', 'after'))
 

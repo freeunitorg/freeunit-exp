@@ -352,7 +352,7 @@ build before "$BEFORE"
 
 if [ "$SET" = main ]; then
     build after "$AFTER" --h2
-    BUILT="before $BEFORE, after $AFTER (--h2, NXT_H2P_MAX_REQUESTS raised)"
+    BUILT="before $BEFORE, after $AFTER (--h2, NXT_H2P_MAX_REQUESTS 1000000000)"
 else
     build after "$AFTER_TLS" --h2
     build after-without-h2 "$AFTER_TLS"
@@ -360,7 +360,7 @@ else
     turned before
     turned after
     BUILT="before $BEFORE, after $AFTER_TLS, old $AFTER (after and old: --h2,"
-    BUILT="$BUILT NXT_H2P_MAX_REQUESTS raised)"
+    BUILT="$BUILT NXT_H2P_MAX_REQUESTS 1000000000)"
 fi
 
 OUT=$KIT/results-$SET-$(uname -m)-$(date -u +%Y%m%dT%H%MZ)
