@@ -41,8 +41,13 @@ One virtual machine, 4 cores, Xeon 2.1 GHz, kernel 6.18, loopback. The server
 has one core, the client (`h2load`) two others. Medians of 3 runs of 3 seconds.
 **One variant differs by up to 65 % from run to run.** The answers above use only
 differences where the ranges of the runs do not overlap; the one weak case is Rust
-against WASM at 1 MB, where they touch. A real network card was not used. All raw
-records are in `results/`.
+against WASM at 1 MB, where they touch. A real network card was not used.
+
+The raw records are in `results/`, `results/info.json` names the exact sources, and
+`tools/report.py` computes every table with the range of the runs. The rows of
+`unitd` carry a warning that the server may run on the client's cores: it is the
+main thread of the router, which is not pinned and used no CPU time. These rows are
+in the medians.
 
 ## Libraries (standalone server)
 
@@ -149,6 +154,7 @@ sh lab/build-ngtcp2.sh; sh lab/build-ossl.sh; sh wasm/build.sh
 python3 tools/measure.py backends ngtcp2-ossl35,ossl41,rust 3
 python3 tools/measure.py hosts ngtcp2-ossl35 3
 python3 tools/measure.py neighbours 0
+python3 tools/report.py                      # the tables of this page
 ```
 
 The patch adds `src/nxt_h3lab.c` to the router; environment variables

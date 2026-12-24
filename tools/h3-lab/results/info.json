@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-24",
+  "machine": "cloud VM, 4 cores, Xeon 2.1 GHz, kernel 6.18.44-fc-v5705",
+  "unit": "f4c3d9de91e0657464e5ea6eb2fbcd3986386738",
+  "unitd_patch_sha256": "d6720370f3f1e52a7d3d92bcc15e4afa3fc483bd3f54a953271b043723bfac01",
+  "h2load_patch_sha256": "a6195e308296d2b88172268c9ca7edce77979efedcb97c946d998ae1a7358a0f",
+  "sources": {
+    "ossl35": "openssl-3.5.10 938b2b47eb2a7c2d12fd0f23aa14b560249883ca",
+    "ossl41": "openssl-4.1.1 e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39",
+    "aws-lc": "v5.19.0 99ba05918ab9a80159d7404f8aefc2c21fb668ed",
+    "ngtcp2": "v1.27.0 7e02290f4b90f7986eb7ff298e90e0cd30e10403",
+    "nghttp3": "v1.20.0 e06a4e9d4e40880e396484c29db30413ac0ffaba",
+    "nghttp2": "v1.72.0 f3ba7e87e1c7fa901030199c88bb519ce8f56151"
+  },
+  "wasm": "versions are in wasm/Cargo.lock"
+}
