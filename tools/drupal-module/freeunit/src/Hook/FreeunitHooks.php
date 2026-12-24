@@ -41,15 +41,16 @@ class FreeunitHooks {
       }
     }
     $project = $this->collector->get('project');
+    $has_status = (bool) Settings::get('freeunit_status');
     [$severity, $value] = match (TRUE) {
-      !Settings::get('freeunit_status') => [RequirementSeverity::Info, $this->t('No source is set')],
-      $record['error'] !== NULL => [RequirementSeverity::Warning, $record['error']],
-      $record['time'] === NULL => [RequirementSeverity::Warning, $this->t('Nothing has been collected')],
-      $this->time->getCurrentTime() - $record['time'] > self::OLD => [
+      !$has_status && !Settings::get('freeunit_project') => [RequirementSeverity::Info, $this->t('No source is set')],
+      $has_status && $record['error'] !== NULL => [RequirementSeverity::Warning, $record['error']],
+      $has_status && $record['time'] === NULL => [RequirementSeverity::Warning, $this->t('Nothing has been collected')],
+      $has_status && $this->time->getCurrentTime() - $record['time'] > self::OLD => [
         RequirementSeverity::Warning,
         $this->t('The numbers are old. Does "dr freeunit:collect" run regularly?'),
       ],
-      $full !== [] => [
+      $has_status && $full !== [] => [
         RequirementSeverity::Warning,
         $this->t('No idle process at the last look: @names', ['@names' => implode(', ', $full)]),
       ],

@@ -232,13 +232,41 @@ class PanelsTest extends KernelTestBase {
   }
 
   /**
+   * Tests the status report of a site with only the project as a source.
+   */
+  public function testProjectRequirement(): void {
+    $requirement = fn (): array => $this->container->get(FreeunitHooks::class)->runtimeRequirements()['freeunit'];
+    $this->assertSame(RequirementSeverity::Info, $requirement()['severity']);
+
+    $file = $this->siteDirectory . '/state.json';
+    $this->setSetting('freeunit_project', $file);
+    $collect = function (string $stale) use ($file): void {
+      file_put_contents($file, json_encode([
+        'version' => 1,
+        'stale_after' => date('c', strtotime($stale)),
+        'next_release' => [],
+      ]));
+      $this->container->get(Collector::class)->collect();
+    };
+    $collect('+1 hour');
+    $this->assertSame(RequirementSeverity::OK, $requirement()['severity']);
+    $collect('-1 hour');
+    $this->assertSame(RequirementSeverity::Warning, $requirement()['severity']);
+    $this->assertStringContainsString('is old', (string) $requirement()['value']);
+    unlink($file);
+    $this->container->get(Collector::class)->collect();
+    $this->assertStringContainsString('not the project state', (string) $requirement()['value']);
+  }
+
+  /**
    * Tests the requests per minute.
    */
   public function testRate(): void {
     $collector = $this->container->get(Collector::class);
-    $collect = function (int $total, int $age) use ($collector): ?float {
+    $now = time();
+    $collect = function (int $total, int $age) use ($collector, $now): ?float {
       $file = $this->writeStatus(1, $total);
-      touch($file, time() - $age);
+      touch($file, $now - $age);
       $collector->collect();
       return $collector->get('status')['rate'];
     };
