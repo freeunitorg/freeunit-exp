@@ -6,7 +6,7 @@ Repetitions are the outer loop, so that slow drift of the machine hits every
 variant alike.
 """
 import json, os, re, signal, subprocess, sys, time
-L = '/home/user/h3lab'
+L = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(L)
 CERT = ['lab/cert.pem', 'lab/key.pem']
 LOADS = {'100': ['-c', '8', '-m', '16'], '10000': ['-c', '8', '-m', '16'],
