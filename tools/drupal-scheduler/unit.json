@@ -1,0 +1,47 @@
+{
+    "listeners": {
+        "127.0.0.1:8080": {"pass": "routes"}
+    },
+    "routes": [
+        {
+            "match": {"uri": ["*.php", "*.php/*"]},
+            "action": {"pass": "applications/drupal/direct"}
+        },
+        {
+            "action": {
+                "share": "/srv/site/web$uri",
+                "fallback": {"pass": "applications/drupal/index"}
+            }
+        }
+    ],
+    "applications": {
+        "drupal": {
+            "type": "php",
+            "user": "www-data",
+            "targets": {
+                "direct": {"root": "/srv/site/web"},
+                "index": {"root": "/srv/site/web", "script": "index.php"}
+            }
+        },
+        "jobs": {
+            "type": "php",
+            "user": "www-data",
+            "root": "/srv/drupal-scheduler",
+            "script": "jobs.php",
+            "worker": true,
+            "processes": 1,
+            "options": {
+                "admin": {"disable_functions": "flush,fastcgi_finish_request,unit_finish_request"}
+            },
+            "environment": {
+                "DRUPAL_ROOT": "/srv/site/web",
+                "DRUPAL_URI": "https://www.example.org",
+                "JOBS": "{\"cron\": {\"command\": [\"system:cron\"], \"timeout\": 240, \"once_per\": 300}, \"queue\": {\"command\": [\"queue:run\", \"my_queue\", \"--time-limit=50\"], \"timeout\": 90}}"
+            }
+        }
+    },
+    "schedules": {
+        "cron": {"pass": "applications/jobs", "uri": "/cron", "interval": 300, "timeout": 250},
+        "queue": {"pass": "applications/jobs", "uri": "/queue", "interval": 60, "timeout": 100}
+    }
+}
