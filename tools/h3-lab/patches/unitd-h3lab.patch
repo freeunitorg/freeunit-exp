@@ -29,10 +29,10 @@ index 647459a..7d246f6 100644
  fi
 diff --git a/src/nxt_h3lab.c b/src/nxt_h3lab.c
 new file mode 100644
-index 0000000..dbd6fa0
+index 0000000..b9d4af8
 --- /dev/null
 +++ b/src/nxt_h3lab.c
-@@ -0,0 +1,1488 @@
+@@ -0,0 +1,1498 @@
 +
 +/*
 + * HTTP/3 lab, not for production.  Runs a QUIC backend (see lab.h) in the
@@ -327,8 +327,13 @@ index 0000000..dbd6fa0
 +    if (n == 0 && max > 1 && steer != NULL && strcmp(steer, "hash") != 0
 +        && h3_steer(h->conf.fd, steer, max) != 0)
 +    {
-+        nxt_alert(task, "h3lab: steering \"%s\" failed %E", steer, nxt_errno);
-+        return;
++        /*
++         * For example a seccomp profile forbids it.  The hash of the kernel
++         * decides then, and h3_foreign() passes on what goes wrong.
++         */
++        nxt_log(task, NXT_LOG_WARN, "h3lab: no steering by connection ID %E, "
++                "datagrams are passed on between the router threads",
++                nxt_errno);
 +    }
 +
 +    h3_workers[n] = h;
@@ -552,7 +557,12 @@ index 0000000..dbd6fa0
 +        }
 +
 +    } else {
-+        h3lab.foreign++;
++        if (h3lab.foreign++ == 0) {
++            /* Also when the kernel or a sandbox ignores the BPF program. */
++            nxt_log(&h3lab.engine->task, NXT_LOG_WARN, "h3lab: worker %d got "
++                    "a datagram of worker %d, %s", h3lab.worker, worker,
++                    h3lab.forward ? "it is passed on" : "it is dropped");
++        }
 +
 +        if (!h3lab.forward || worker >= (int) h3_nworkers) {
 +            return;

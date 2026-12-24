@@ -80,7 +80,8 @@ start)
     fi
 
     # Root stays root: the key and the statistics file need no other rights.
-    env "$@" setsid "$bin" --no-daemon --pid "$R/pid" --log "$R/unit.log" \
+    # shellcheck disable=SC2086
+    env "$@" setsid ${NOBPF:+bin/nobpf $NOBPF} "$bin" --no-daemon --pid "$R/pid" --log "$R/unit.log" \
         --control "unix:$R/control.sock" --statedir "$R/state" \
         --tmpdir "$R/tmp" --modulesdir "$R" \
         --user "$(id -un)" --group "$(id -gn)" </dev/null >"$R/stdout" 2>&1 &

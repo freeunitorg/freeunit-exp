@@ -22,7 +22,9 @@ feature, and nothing here goes into a release.
    hash of the kernel alone, connections hang when a client's address changes, and
    also when `listen_threads` grows. Two threads give about twice the requests.
    When `listen_threads` goes down, the leaving engine can finish its connections
-   and hand new clients over, so nothing is lost.
+   and hand new clients over, so nothing is lost. The program needs no privileges and
+   works in a default Docker container; where it does not, the threads pass datagrams
+   on to each other and the log says so.
 5. The engine needs three things: a timer without bias, a clock finer than
    `CLOCK_MONOTONIC_COARSE`, and a limit on work per event (see
    "Where the engine did not fit").
@@ -165,6 +167,50 @@ table above, because the clients are more and send fewer requests at once.
 - The number of the engine is readable in the ID. It says little with a few engines,
   but a release should encrypt it (the QUIC-LB draft describes how).
 
+### Containers, and when BPF does not work
+
+The program is classic BPF, attached with `setsockopt(SO_ATTACH_REUSEPORT_CBPF)`. That
+needs no privileges, unlike eBPF, which goes through the `bpf()` system call.
+`tools/bpfcheck.c` attaches such a program and counts where 100 datagrams
+arrive (without the program about half are right):
+
+| Where | classic BPF | eBPF |
+|---|---|---|
+| user 65534, no capabilities, `no_new_privs` | works, 100 of 100 | refused |
+| Docker 29.10, default settings (root, default seccomp profile) | works, 100 of 100 | refused |
+| Docker, user 65534, `--cap-drop ALL`, `no-new-privileges`, read-only | works, 100 of 100 | refused |
+
+Kubernetes was not run. By default a pod has no seccomp filter; with `RuntimeDefault`
+under containerd it gets a profile that, by its source, allows `setsockopt` with any
+option and `bpf` only with `CAP_BPF` or `CAP_SYS_ADMIN`. So the classic program should
+work there too. gVisor is different: by its source (`SetSockOptSocket()` in
+`pkg/sentry/socket/netstack/netstack.go`) it accepts the option and ignores it.
+
+So there are two failures, a refusal and silence, and the lab has one way out for both:
+the hash of the kernel picks the engine, and an engine passes foreign datagrams on
+(`NXT_H3LAB_FORWARD=1`, the default). `tools/nobpf.c` makes both failures with a seccomp
+filter. The test with changing client addresses, medians of 3 runs:
+
+| | answered | passed on, of all received |
+|---|---|---|
+| refused with `EPERM` | 100 % | 24577 of 58037 |
+| accepted and ignored | 100 % | 24854 of 58605 |
+
+The log of the router says it, once at the start and once for each engine:
+
+```
+[warn] h3lab: no steering by connection ID (1: Operation not permitted), datagrams are passed on between the router threads
+[warn] h3lab: worker 0 got a datagram of worker 1, it is passed on
+```
+
+The second line is the only sign of the silent failure, so a server should keep it.
+
+The price: nothing while the hash is right, that is for a client that keeps its address
+while `listen_threads` stays the same. A connection that moved pays for each datagram it
+sends until it ends. The worst case, every datagram passed on, is the last row of the
+load table: 12.4 us instead of 7.0 for 100 B, 22 instead of 16 for 10 KB, 1479 instead of
+911 for 1 MB, and a later answer when the other engine is busy.
+
 ### Fewer `listen_threads`
 
 `NXT_H3LAB_DRAIN=wait`: the leaving engine keeps its thread and its socket until its
@@ -195,7 +241,7 @@ What is left:
   goes. An eBPF program with a socket map has fixed places and would not need this;
   it was not tried.
 - A client that never leaves keeps the thread. The server should send GOAWAY and set a
-  time limit; the lab does neither.
+  time limit; the lab does neither. This is the next step.
 - A handshake that is under way while the number of sockets changes can land on another
   engine and start again.
 
@@ -274,7 +320,7 @@ sh lab/build-ngtcp2.sh; sh lab/build-ossl.sh; sh wasm/build.sh
 python3 tools/measure.py backends ngtcp2-ossl35,ossl41,rust 3
 python3 tools/measure.py hosts ngtcp2-ossl35 3
 python3 tools/measure.py neighbours 0
-python3 tools/workers.py rebind 3             # also: grow, shrink, again, load, detour, h1
+python3 tools/workers.py rebind 3             # also: nobpf, grow, shrink, again, load, detour, h1
 python3 tools/report.py                      # the tables of this page
 ```
 

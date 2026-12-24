@@ -74,6 +74,7 @@ bench('workers_load', 'Router threads: requests per second', lambda r: r['req_s'
 bench('workers_load', 'Router threads: CPU us per request', cpu)
 
 for name, title in (('workers_rebind', 'client addresses change each second'),
+                    ('workers_nobpf', 'the same without the BPF program'),
                     ('workers_grow', 'listen_threads goes from 1 to 2')):
     cells = collections.OrderedDict()
     for d in rows(name):

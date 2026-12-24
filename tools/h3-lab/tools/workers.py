@@ -2,6 +2,8 @@
 """workers.py SET [REPS]: ngtcp2 on two router engines, a UDP socket for each.
 
   rebind  clients behind a relay that changes their address each second
+  nobpf   the same with bpf, where the kernel or a sandbox refuses the program or
+          ignores it
   grow    listen_threads goes from 1 to 2 while clients work
   shrink  listen_threads goes from 2 to 1 while clients work and new ones come
   again   ... and back to 2 while the old engine still has connections
@@ -57,10 +59,19 @@ def paced(port, clients, rps, dur, cpus):
     return {'answered': n, 'share': round(n / (clients * rps * dur), 3)}
 
 
-def rebind(reps):
+def nobpf(reps):
+    rebind(reps, 'workers_nobpf', ('EPERM', 'silent'))
+
+
+def rebind(reps, name='workers_rebind', ways=('hash, drop', 'hash, forward', 'bpf, drop')):
     for rep in range(reps):
-        for v in ('hash, drop', 'hash, forward', 'bpf, drop'):
-            s = Workers(2, *WAYS[v])
+        for v in ways:
+            if v in WAYS:
+                s = Workers(2, *WAYS[v])
+            else:
+                os.environ['NOBPF'] = v
+                s = Workers(2, 'bpf', 1)
+                del os.environ['NOBPF']
             port = 14200 + rep
             relay = subprocess.Popen(['taskset', '-c', '2', 'bin/udprelay', str(port), str(s.port),
                                       '--rebind-ms', '1000', '--seed', str(rep + 1)],
@@ -71,7 +82,8 @@ def rebind(reps):
             r['rebinds'] = json.loads(relay.communicate()[0])['rebinds']
             st = s.stop()
             r.update(foreign=total(st, 'foreign'), fwd_in=total(st, 'fwd_in'), rx=total(st, 'rx_dgrams'))
-            rec('workers_rebind', v=v, rep=rep, r=r, stats=st)
+            r['log'] = [x.split('h3lab: ')[1].strip() for x in open('run/%s/unit.log' % s.name) if '[warn]' in x and 'h3lab: ' in x]
+            rec(name, v=v, rep=rep, r=r, stats=st)
             print('   ', r, flush=True)
 
 
@@ -220,4 +232,4 @@ def load(reps):
 
 
 if __name__ == '__main__':
-    {'rebind': rebind, 'grow': grow, 'shrink': shrink, 'again': again, 'detour': detour, 'h1': h1, 'asan': asan, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])
+    {'rebind': rebind, 'nobpf': nobpf, 'grow': grow, 'shrink': shrink, 'again': again, 'detour': detour, 'h1': h1, 'asan': asan, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])
