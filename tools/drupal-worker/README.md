@@ -65,10 +65,10 @@ remote one.
   there are 8 in one round of 154.
 - `test/load.py`: eight clients, four processes, caches rebuilt by another process
   meanwhile: no answer for the wrong user or page.
-- `test/mem.py`: 1600 mixed requests in one process, 37 to 55 MB, no growth.
+- `test/mem.py`: 1200 mixed requests in one process, 37 to 50 MB, no growth.
 - `test/reload.py`: 0 wrong answers with one and with three processes.
 - `test/database.py`: a raw `BEGIN`, `SET`, a lock and a temporary table do not reach
-  the next request, on MariaDB and SQLite.
+  the next request, on MariaDB and SQLite (the lock on MariaDB only).
 - `test/cached_first.py`: a process whose first request is a cached page stays.
 - `test/handoff.php`: what the reloader leaves for the next process; needs no Drupal.
 
