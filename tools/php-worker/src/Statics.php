@@ -27,7 +27,8 @@ final class Statics extends Part {
    *   put back.
    * @param string[] $keep
    *   What must stay: "Class::property" or "function". The server cannot keep
-   *   the variables of one method: leave its class out of $prefixes.
+   *   the variables of one method: leave its class out of $prefixes, which keeps
+   *   its static properties too.
    */
   public function __construct(private array $prefixes, private array $keep = []) {
   }
