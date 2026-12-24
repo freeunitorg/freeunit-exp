@@ -46,7 +46,8 @@ feature, and nothing here goes into a release.
 `wasm-softcrypto` is measured but no longer built. Its only TLS provider,
 `rustls-rustcrypto` 0.0.2-alpha, pins `rsa`, `curve25519-dalek`, `crypto-bigint` and
 `rustls-webpki` 0.102 with open security advisories (RUSTSEC-2023-0071, -2026-0387,
--2026-0620, -2026-0382 and four more). To build it for a measurement only, apply
+-2026-0620, -2026-0382 and four more). The pre-release 0.1.0-pre.0
+was not tried: it is another variant than the measured one. To build it for a measurement only, apply
 `patches/wasm-softcrypto.patch` and drop `--locked` in `wasm/build.sh`.
 
 The C variants use nghttp3 1.20.0. All variants implement `lab/lab.h` and send
