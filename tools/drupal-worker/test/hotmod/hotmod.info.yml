@@ -1,0 +1,4 @@
+name: 'Hot reload probe'
+type: module
+core_version_requirement: ^12
+description: 'I1'

@@ -1,0 +1,6 @@
+services:
+  leaktest.typeerror:
+    class: Drupal\leaktest\Broken
+    arguments: ['@leaktest.maybe']
+  leaktest.maybe:
+    class: stdClass

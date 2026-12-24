@@ -1,0 +1,9 @@
+hotmod.page:
+  path: '/hot'
+  defaults:
+    _controller: '\Drupal\hotmod\Controller\HotController::page'
+    rmark: 'R1'
+  requirements:
+    _access: 'TRUE'
+  options:
+    no_cache: true
