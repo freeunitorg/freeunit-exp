@@ -1,11 +1,7 @@
 name: "Drupal lanes (macOS)"
 
 on:
-  # Only for changes of the tool itself: macOS runners are scarce.
-  pull_request:
-    paths:
-      - 'tools/drupal-lanes/**'
-      - '.github/workflows/drupal-lanes.yml'
+  # By hand from the Actions tab: no pull request waits for a macOS runner.
   workflow_dispatch:
 
 permissions:
@@ -17,9 +13,9 @@ concurrency:
 
 jobs:
   macos:
-    # The arm64 runners (macos-15, macos-26) had no capacity in three runs in
-    # a row (2026-12-23).  Intel runners are another pool.
-    runs-on: macos-15-intel
+    # Not an Intel runner: Homebrew has no bottles for it, so it compiles every
+    # dependency and does not finish in 75 minutes.
+    runs-on: macos-15
     # Homebrew compiles FreeUnit and the embed library of both PHP versions.
     timeout-minutes: 75
     env:

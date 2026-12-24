@@ -122,12 +122,12 @@ Found with a site of the Standard profile, December 2026:
 ## What is tested
 
 `tests/run.sh DIR` creates a Drupal 9 site and runs the whole chain, the
-comparison and a step that has to fail. `DB=mysql` runs it on MariaDB; CI runs
-only SQLite.
+comparison and a step that has to fail. `DB=mysql` runs it on MariaDB.
 
 - Linux x86-64, glibc: SQLite and MariaDB 10.11, FreeUnit 1.37.3 with PHP 8.1,
   8.3 and 8.5 loaded at the same time.
-- macOS: see the workflow `drupal-lanes.yml`.
+- macOS: not tested yet. Run `tests/run.sh DIR` on a Mac, or start the workflow
+  `drupal-lanes.yml` by hand (SQLite only).
 - Not tested: PostgreSQL (not supported), multisite, a site with many contrib
   modules, Safari with `*.localhost` addresses.
 
