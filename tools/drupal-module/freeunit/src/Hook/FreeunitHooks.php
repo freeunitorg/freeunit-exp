@@ -40,6 +40,7 @@ class FreeunitHooks {
         $full[] = $name;
       }
     }
+    $project = $this->collector->get('project');
     [$severity, $value] = match (TRUE) {
       !Settings::get('freeunit_status') => [RequirementSeverity::Info, $this->t('No source is set')],
       $record['error'] !== NULL => [RequirementSeverity::Warning, $record['error']],
@@ -51,6 +52,11 @@ class FreeunitHooks {
       $full !== [] => [
         RequirementSeverity::Warning,
         $this->t('No idle process at the last look: @names', ['@names' => implode(', ', $full)]),
+      ],
+      $project['error'] !== NULL => [RequirementSeverity::Warning, $project['error']],
+      (strtotime($project['data']['stale_after'] ?? '') ?: PHP_INT_MAX) < $this->time->getCurrentTime() => [
+        RequirementSeverity::Warning,
+        $this->t('The state of the FreeUnit project is old.'),
       ],
       default => [RequirementSeverity::OK, $this->t('Working')],
     };

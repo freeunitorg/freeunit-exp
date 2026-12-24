@@ -127,10 +127,11 @@ class Panels {
       ]),
     ];
     if ($checks) {
-      $items[] = $this->t('Checks of the candidate: @passed passed, @failed failed, @pending pending', [
+      $items[] = $this->t('Checks of the candidate: @passed passed, @failed failed, @pending pending, @skipped skipped', [
         '@passed' => (int) ($checks['passed'] ?? 0),
         '@failed' => (int) ($checks['failed'] ?? 0),
         '@pending' => (int) ($checks['pending'] ?? 0),
+        '@skipped' => (int) ($checks['skipped'] ?? 0),
       ]);
     }
     $build['release'] = ['#theme' => 'item_list', '#items' => $items];
@@ -148,45 +149,32 @@ class Panels {
   /**
    * The open work as a city: a street per milestone, a house per item.
    *
-   * It is a list of links. The style sheet turns the links into houses, and the
-   * script adds the finished houses and the lights.
+   * It is a list of links with classes. The style sheet and the script draw the
+   * houses and move them. Every movement but the decoration stands for a fact
+   * that is in the text as well.
    */
   public function city(): array {
     $build = $this->start('project');
-    $data = $this->collector->get('project')['data'];
-    if (!$data) {
+    $record = $this->collector->get('project');
+    if (!$record['data']) {
       return $build;
     }
-    $next = $data['next_release'];
+    $next = $record['data']['next_release'];
+    $day = $this->time->getCurrentTime() - 86400;
     $streets = [];
-    foreach ($data['milestones'] ?? [] as $milestone) {
+    foreach ($record['data']['milestones'] ?? [] as $milestone) {
       $title = (string) ($milestone['title'] ?? '?');
       $houses = [];
       foreach ($milestone['open'] ?? [] as $item) {
-        $url = (string) ($item['url'] ?? '');
-        if (!str_starts_with($url, 'https://github.com/')) {
-          continue;
+        $since = $record['items'][$item['number'] ?? 0]['since'] ?? 0;
+        $checks = ($item['number'] ?? NULL) === ($next['candidate']['number'] ?? 0) ? $next['candidate']['checks'] ?? [] : [];
+        if ($house = $this->house($item, $since > $day, $checks)) {
+          $houses[] = $house;
         }
-        [$class, $state] = match (TRUE) {
-          ($item['type'] ?? '') !== 'pull' => ['plot', $this->t('issue')],
-          !empty($item['draft']) => ['draft', $this->t('draft')],
-          default => ['ready', $this->t('in review')],
-        };
-        $name = $this->t('#@number, @state: @title', [
-          '@number' => $item['number'] ?? '?',
-          '@state' => $state,
-          '@title' => $item['title'] ?? '',
-        ]);
-        $houses[] = [
-          '#type' => 'link',
-          '#title' => $name,
-          '#url' => Url::fromUri($url),
-          '#attributes' => ['title' => $name],
-          '#wrapper_attributes' => ['class' => ['freeunit-house', "freeunit-house--$class"]],
-        ];
       }
       // Only the next release has a count of the finished items.
-      $done = $title === ($next['milestone'] ?? NULL) ? (int) ($next['closed_items'] ?? 0) : 0;
+      $is_next = $title === ($next['milestone'] ?? NULL);
+      $done = $is_next ? (int) ($next['closed_items'] ?? 0) : 0;
       if (!$houses && !$done) {
         continue;
       }
@@ -203,18 +191,77 @@ class Panels {
         '#attributes' => ['class' => ['freeunit-street'], 'data-done' => $done],
       ];
     }
+
+    $fresh = array_sum(array_column(
+      array_filter($record['done'], static fn (array $done): bool => $done['time'] > $day),
+      'count',
+    ));
+    $rate = $this->collector->get('status')['rate'];
+    $news = [];
+    if ($fresh) {
+      $news[] = $this->formatPlural($fresh, 'Fireworks: 1 item was finished in the last day.', 'Fireworks: @count items were finished in the last day.');
+    }
+    if ($rate !== NULL) {
+      $news[] = $this->t('Traffic: @rate requests per minute to this server.', ['@rate' => round($rate, 1)]);
+    }
     $build['city'] = [
       '#type' => 'container',
-      '#attributes' => ['class' => ['freeunit-city']],
+      '#attributes' => [
+        'class' => ['freeunit-city'],
+        'data-finished' => $fresh,
+        'data-rate' => round($rate ?? 0, 1),
+      ],
       '#attached' => ['library' => ['freeunit/city']],
       'streets' => $streets,
+      'news' => ['#theme' => 'item_list', '#items' => $news, '#access' => $news !== []],
       'legend' => [
         '#type' => 'html_tag',
         '#tag' => 'p',
-        '#value' => $this->t('Dashed: draft. Red: in review. Green: issue. Blue: done.'),
+        '#value' => $this->t('Building site: draft. Warm house: in review. Garden: issue. Blue house: done. String of lights: new or changed in the last day. Smoke: checks are running. Red flag: checks failed.'),
       ],
     ];
     return $build;
+  }
+
+  /**
+   * One house of the city, or an empty array if the item has no good address.
+   */
+  protected function house(array $item, bool $new, array $checks): array {
+    $url = (string) ($item['url'] ?? '');
+    if (!str_starts_with($url, 'https://github.com/')) {
+      return [];
+    }
+    [$class, $state] = match (TRUE) {
+      ($item['type'] ?? '') !== 'pull' => ['plot', $this->t('issue')],
+      !empty($item['draft']) => ['draft', $this->t('draft')],
+      default => ['ready', $this->t('in review')],
+    };
+    $classes = ['freeunit-house', "freeunit-house--$class"];
+    $states = [$state];
+    if ($new) {
+      $classes[] = 'is-new';
+      $states[] = $this->t('new or changed');
+    }
+    if (!empty($checks['pending'])) {
+      $classes[] = 'is-busy';
+      $states[] = $this->t('checks are running');
+    }
+    if (!empty($checks['failed'])) {
+      $classes[] = 'is-broken';
+      $states[] = $this->t('checks failed');
+    }
+    $name = $this->t('#@number, @states: @title', [
+      '@number' => $item['number'] ?? '?',
+      '@states' => implode(', ', $states),
+      '@title' => $item['title'] ?? '',
+    ]);
+    return [
+      '#type' => 'link',
+      '#title' => $name,
+      '#url' => Url::fromUri($url),
+      '#attributes' => ['title' => $name],
+      '#wrapper_attributes' => ['class' => $classes],
+    ];
   }
 
   /**

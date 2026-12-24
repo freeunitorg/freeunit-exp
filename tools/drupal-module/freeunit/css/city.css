@@ -1,93 +1,295 @@
 /**
  * @file
  * The city: a list of links drawn as streets of houses.
+ *
+ * Without the script a house is a plain box. With it, city.js puts a drawing
+ * into each house, and the classes is-* turn its parts on.
  */
 
 .freeunit-city {
+  --sky-top: #101736;
+  --sky-low: #3a3f73;
+  --snow: #eef3ff;
+  --ground: #6b7094;
+
+  position: relative;
+  overflow: hidden;
   padding: 1rem;
   color: #f4f1de;
   border-radius: 0.5rem;
-  background: linear-gradient(#141b3c, #3a3f73);
+  background: linear-gradient(var(--sky-top), var(--sky-low) 40rem);
+}
+
+.freeunit-city.is-day {
+  --sky-top: #2a6f9e;
+  --sky-low: #1f5078;
+}
+
+.freeunit-city.is-dusk {
+  --sky-top: #3b2a5c;
+  --sky-low: #8a4152;
 }
 
 .freeunit-city h3 {
-  margin: 1rem 0 0.25rem;
+  position: relative;
+  margin: 0.75rem 0 0;
   color: inherit;
   font-size: 1rem;
 }
 
 .freeunit-city .freeunit-street {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.375rem;
   align-items: flex-end;
   margin: 0;
-  padding: 0 0 0.25rem;
+  padding: 0;
   list-style: none;
-  border-bottom: 3px solid #6b7094;
 }
 
 .freeunit-street .freeunit-house {
   position: relative;
   box-sizing: border-box;
-  width: 1.5rem;
-  height: 2rem;
+  width: 2.25rem;
+  height: 4rem;
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 2px solid transparent;
-  border-radius: 0.25rem 0.25rem 0 0;
+  border-bottom: 0.25rem solid var(--ground);
 }
 
-.freeunit-house:nth-child(3n) {
-  height: 2.5rem;
-}
-
-.freeunit-house:nth-child(5n) {
-  height: 1.75rem;
+.freeunit-city.is-winter .freeunit-house {
+  border-bottom-color: var(--snow);
 }
 
 .freeunit-house a {
   position: absolute;
-  inset: -2px;
+  z-index: 1;
   overflow: hidden;
   text-indent: 200%;
   white-space: nowrap;
+  inset: 0;
 }
 
 .freeunit-house a:focus-visible {
   outline: 3px solid #fff;
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
-.freeunit-street .freeunit-house--draft {
-  border: 2px dashed #a9b0dc;
+/* Plain boxes until the script has drawn the houses. */
+.freeunit-city:not(.is-drawn) .freeunit-house {
+  background: linear-gradient(#c8553d, #c8553d) center bottom / 70% 60% no-repeat;
 }
 
-.freeunit-house--ready {
-  background: #c8553d;
+.freeunit-city:not(.is-drawn) .freeunit-house--draft {
+  background-image: linear-gradient(#7d86bd, #7d86bd);
+  background-size: 70% 30%;
 }
 
-.freeunit-street .freeunit-house--plot {
-  height: 0.75rem;
-  background: #6a994e;
+.freeunit-city:not(.is-drawn) .freeunit-house--plot {
+  background-image: linear-gradient(#6a994e, #6a994e);
+  background-size: 90% 15%;
 }
 
-.freeunit-house--done {
-  background: #52609c;
-}
-
-.freeunit-house--ready::before,
-.freeunit-house--done::before {
+.freeunit-house > svg {
   position: absolute;
-  top: 0.375rem;
-  left: 0.3125rem;
-  width: 0.625rem;
-  height: 0.5rem;
-  content: "";
-  background: #ffd166;
+  bottom: 0;
+  left: 0;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+  transform-origin: bottom;
+  pointer-events: none;
 }
 
-.freeunit-house--dark::before {
-  background: #232a55;
+.freeunit-house .light {
+  fill: #ffd166;
+  transition: fill 0.6s;
+}
+
+.freeunit-house .is-dark {
+  fill: #232a55;
+}
+
+.freeunit-city .snow,
+.freeunit-house .smoke,
+.freeunit-house .flag,
+.freeunit-house .bulbs {
+  display: none;
+}
+
+.freeunit-city.is-winter .snow,
+.freeunit-house.is-busy .smoke,
+.freeunit-house.is-broken .flag,
+.freeunit-house.is-new .bulbs {
+  display: inline;
+}
+
+.freeunit-house .smoke circle {
+  opacity: 0.6;
+  fill: #dfe3f5;
+}
+
+.freeunit-house .smoke circle:nth-child(2) {
+  transform: translate(2px, -6px);
+}
+
+.freeunit-house .smoke circle:nth-child(3) {
+  transform: translate(4px, -12px);
+}
+
+.freeunit-house .arm {
+  transform-origin: right bottom;
+  transform-box: fill-box;
+}
+
+.freeunit-house .tree {
+  transform-origin: bottom;
+  transform-box: fill-box;
+}
+
+.freeunit-house .bulbs.is-odd circle:nth-child(odd),
+.freeunit-house .bulbs:not(.is-odd) circle:nth-child(even) {
+  opacity: 0.25;
+}
+
+/* The road takes the traffic of the server. */
+.freeunit-road {
+  position: relative;
+  overflow: hidden;
+  height: 1.25rem;
+  border-radius: 0 0 0.25rem 0.25rem;
+  background:
+    repeating-linear-gradient(90deg, #cfd3ea 0 0.75rem, transparent 0.75rem 2rem) 0 50% / 100% 2px no-repeat,
+    #2b2f4f;
+}
+
+.freeunit-road svg {
+  position: absolute;
+  bottom: 0.0625rem;
+  left: 0;
+  width: 2rem;
+  height: 1rem;
+}
+
+.freeunit-spark {
+  position: absolute;
+  width: 0.25rem;
+  height: 0.25rem;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.freeunit-star {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  opacity: 0.7;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.is-day .freeunit-star {
+  display: none;
+}
+
+.freeunit-flake {
+  position: absolute;
+  top: -0.5rem;
+  display: none;
+  width: 0.25rem;
+  height: 0.25rem;
+  opacity: 0.8;
+  border-radius: 50%;
+  background: #fff;
+  pointer-events: none;
+}
+
+/* The sign names the house under the pointer or the focus. */
+.freeunit-sign {
+  position: relative;
+  overflow: hidden;
+  min-height: 1.5em;
+  margin: 0.75rem 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: bold;
+}
+
+.freeunit-city button.freeunit-pause {
+  position: absolute;
+  z-index: 2;
+  top: 0.5rem;
+  right: 0.5rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+  color: inherit;
+  border: 1px solid currentcolor;
+  border-radius: 0.25rem;
+  background: #101736;
+}
+
+/*
+ * What glides, for people who did not ask for less movement. The script moves
+ * the small parts of the houses, pose by pose.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .freeunit-city.is-winter .freeunit-flake {
+    display: block;
+    animation: freeunit-fall linear infinite;
+    will-change: transform;
+  }
+
+  .freeunit-house:hover > svg,
+  .freeunit-house:focus-within > svg {
+    animation: freeunit-hop 0.5s ease-out;
+  }
+
+  .freeunit-road svg {
+    animation: freeunit-drive linear infinite;
+    will-change: transform;
+  }
+
+  .freeunit-spark {
+    animation: freeunit-burst 1.4s ease-out forwards;
+  }
+
+  .freeunit-city.is-paused *,
+  .freeunit-city.is-away * {
+    animation-play-state: paused !important;
+  }
+}
+
+@keyframes freeunit-fall {
+  to {
+    transform: translate(2rem, 60rem);
+  }
+}
+
+@keyframes freeunit-hop {
+  30% {
+    transform: scale(1.06, 0.92);
+  }
+
+  60% {
+    transform: scale(0.96, 1.1);
+  }
+}
+
+@keyframes freeunit-drive {
+  from {
+    transform: translateX(-3rem);
+  }
+
+  to {
+    transform: translateX(var(--road, 60rem));
+  }
+}
+
+@keyframes freeunit-burst {
+  to {
+    transform: translate(var(--x), var(--y));
+    opacity: 0;
+  }
 }

@@ -80,7 +80,11 @@ class StatusReader {
         return strlen($body) > self::MAX ? 0 : strlen($part);
       },
     ]);
-    if (!curl_exec($handle)) {
+    $ok = curl_exec($handle);
+    if (strlen($body) > self::MAX) {
+      throw new \RuntimeException('The answer of the status socket is too large.');
+    }
+    if (!$ok) {
       throw new \RuntimeException('The status socket does not answer: ' . curl_error($handle));
     }
     return [curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $body];

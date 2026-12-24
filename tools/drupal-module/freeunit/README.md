@@ -12,8 +12,8 @@ What it adds:
   [Dashboard](https://www.drupal.org/project/dashboard) module;
 - the command `vendor/bin/dr freeunit:collect`, which fetches the data;
 - a line on the status report. It warns when nothing was collected, when the
-  last fetch failed, when the numbers are older than 15 minutes, and when an
-  application had no idle process;
+  last fetch failed, when the numbers are older than 15 minutes, when an
+  application had no idle process, and when the state of the project is old;
 - the permission "view freeunit status", for all of the above except the status
   report.
 
@@ -66,10 +66,27 @@ timeout, and "killed" after it.
 ## The city
 
 A street is a milestone, a house is an open issue or pull request, and a click
-leads to it on GitHub. A dashed outline is a draft, a lit house is in review, a
-low plot is an issue. The script adds the finished houses of the next release
-and blinks a window now and then; it stays still for people who ask for reduced
-motion. Without JavaScript the houses are there, without the finished ones.
+leads to it on GitHub. What moves stands for a fact:
+
+| In the city | Means |
+| --- | --- |
+| building site with a worker or a crane | a draft |
+| warm house | in review |
+| garden | an issue |
+| blue house | a finished item of the next release |
+| string of lights | new, or left the draft state, in the last day |
+| smoke, red flag | checks of the release candidate run, or failed |
+| fireworks | items of the next release were finished in the last day |
+| cars on the road | requests to this server: one car, one more per tenfold |
+
+The state of the project tells only what is, so `freeunit:collect` compares it
+with its last copy to find what is new. After the first run there is nothing to
+compare yet. The text of the panel says the same facts in words.
+
+The rest is decoration: the windows of blue houses, the sky, which follows the
+clock of the visitor, and the snow from December to February. A button stops the
+movement. There is none for people who ask for reduced motion, and it rests
+while the city is out of sight. Without JavaScript the houses are plain boxes.
 
 ## Not here
 

@@ -9,7 +9,9 @@ use Drupal\Core\Session\AnonymousUserSession;
 use Drupal\freeunit\Collector;
 use Drupal\freeunit\Hook\FreeunitHooks;
 use Drupal\freeunit\Panels;
+use Drupal\freeunit\StatusReader;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -36,11 +38,11 @@ class PanelsTest extends KernelTestBase {
   /**
    * Writes a status file and sets it as the source.
    */
-  protected function writeStatus(int $idle): string {
+  protected function writeStatus(int $idle, int $total = 1234): string {
     $file = $this->siteDirectory . '/status.json';
     file_put_contents($file, json_encode([
       'connections' => ['accepted' => 7, 'active' => 1, 'idle' => 2, 'closed' => 4],
-      'requests' => ['total' => 1234],
+      'requests' => ['total' => $total],
       'applications' => [
         '<b>site</b>' => [
           'processes' => ['running' => 3, 'starting' => 0, 'idle' => $idle],
@@ -179,6 +181,117 @@ class PanelsTest extends KernelTestBase {
       $this->assertNotEmpty($block->build());
       $this->assertFalse($block->access(new AnonymousUserSession()));
     }
+  }
+
+  /**
+   * Tests that the city shows what changed between two collections.
+   */
+  public function testCityChanges(): void {
+    $file = $this->siteDirectory . '/state.json';
+    $this->setSetting('freeunit_project', $file);
+    $write = function (string $time, int $closed, bool $draft, int $pending, int $failed) use ($file): string {
+      file_put_contents($file, json_encode([
+        'version' => 1,
+        'generated_at' => date('c', strtotime($time)),
+        'stale_after' => date('c', strtotime("$time +3 hours")),
+        'next_release' => [
+          'milestone' => '1.37.4',
+          'closed_items' => $closed,
+          'candidate' => ['number' => 7, 'checks' => ['pending' => $pending, 'failed' => $failed]],
+        ],
+        'milestones' => [
+          [
+            'title' => '1.37.4',
+            'open' => [
+              ['number' => 7, 'type' => 'pull', 'draft' => $draft, 'url' => 'https://github.com/a/b/pull/7'],
+              ['number' => 8, 'type' => 'pull', 'draft' => TRUE, 'url' => 'https://github.com/a/b/pull/8'],
+            ],
+          ],
+        ],
+      ]));
+      $this->container->get(Collector::class)->collect();
+      $build = $this->container->get(Panels::class)->city();
+      return $this->text($build);
+    };
+
+    $text = $write('-2 hours', 5, TRUE, 0, 0);
+    $this->assertStringContainsString('#7, draft:', $text, 'The first look knows no news.');
+    $this->assertStringNotContainsString('Fireworks:', $text);
+
+    $text = $write('-1 hour', 7, FALSE, 3, 1);
+    $this->assertStringContainsString('#7, in review, new or changed, checks are running, checks failed:', $text);
+    $this->assertStringContainsString('#8, draft:', $text);
+    $this->assertStringContainsString('2 items were finished', $text);
+
+    // News stay for a day, however often the data is collected.
+    $text = $write('-30 minutes', 7, FALSE, 0, 0);
+    $this->assertStringContainsString('#7, in review, new or changed:', $text);
+    $this->assertStringContainsString('2 items were finished', $text);
+    $text = $write('+2 days', 7, FALSE, 0, 0);
+    $this->assertStringNotContainsString('Fireworks:', $text);
+  }
+
+  /**
+   * Tests the requests per minute.
+   */
+  public function testRate(): void {
+    $collector = $this->container->get(Collector::class);
+    $collect = function (int $total, int $age) use ($collector): ?float {
+      $file = $this->writeStatus(1, $total);
+      touch($file, time() - $age);
+      $collector->collect();
+      return $collector->get('status')['rate'];
+    };
+    $this->assertNull($collect(100, 180));
+    $this->assertSame(60.0, $collect(160, 120));
+    $this->assertSame(60.0, $collect(160, 120), 'The same file keeps the rate.');
+    $this->assertNull($collect(5, 60), 'The server was restarted.');
+  }
+
+  /**
+   * Tests the socket reader against a small server.
+   */
+  #[DataProvider('providerSocket')]
+  public function testSocket(int $config, int $size, string $expected): void {
+    $socket = sys_get_temp_dir() . '/freeunit-' . getmypid() . '.sock';
+    $server = stream_socket_server("unix://$socket");
+    $child = pcntl_fork();
+    if ($child === 0) {
+      while ($client = @stream_socket_accept($server, 5)) {
+        $request = fgets($client);
+        while (trim((string) fgets($client)) !== '');
+        $body = str_pad('{"applications": {}, "connections": {}}', $size);
+        $code = str_contains($request, '/config') ? $config : 200;
+        @fwrite($client, "HTTP/1.1 $code X\r\nConnection: close\r\nContent-Length: " . strlen($body) . "\r\n\r\n$body");
+        fclose($client);
+      }
+      // Leave without the shutdown functions of the test.
+      posix_kill(getmypid(), SIGKILL);
+    }
+    try {
+      $result = 'read ' . count((new StatusReader())->read("unix:$socket")['data']);
+    }
+    catch (\RuntimeException $e) {
+      $result = $e->getMessage();
+    }
+    finally {
+      posix_kill($child, SIGKILL);
+      pcntl_waitpid($child, $status);
+      unlink($socket);
+    }
+    $this->assertStringContainsString($expected, $result);
+  }
+
+  /**
+   * Data for testSocket().
+   */
+  public static function providerSocket(): array {
+    return [
+      'status socket' => [404, 0, 'read 2'],
+      'control socket' => [200, 0, 'This is the control socket.'],
+      'something else' => [500, 0, 'does not look like the status socket'],
+      'too large' => [404, 5000000, 'too large'],
+    ];
   }
 
 }
