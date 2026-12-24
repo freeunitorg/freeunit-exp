@@ -173,3 +173,6 @@ python3 test/server.py /tmp/apps
 DATABASES='pgsql://user:password@127.0.0.1:5432/name?serverVersion=16' \
     python3 test/server.py /tmp/apps
 ```
+
+On a server without freeunit#1051 `demo-load` reports errors 500: it replaces
+processes all the time, and each answer is 30 KB.
