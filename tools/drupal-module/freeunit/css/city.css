@@ -1,0 +1,93 @@
+/**
+ * @file
+ * The city: a list of links drawn as streets of houses.
+ */
+
+.freeunit-city {
+  padding: 1rem;
+  color: #f4f1de;
+  border-radius: 0.5rem;
+  background: linear-gradient(#141b3c, #3a3f73);
+}
+
+.freeunit-city h3 {
+  margin: 1rem 0 0.25rem;
+  color: inherit;
+  font-size: 1rem;
+}
+
+.freeunit-city .freeunit-street {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: flex-end;
+  margin: 0;
+  padding: 0 0 0.25rem;
+  list-style: none;
+  border-bottom: 3px solid #6b7094;
+}
+
+.freeunit-street .freeunit-house {
+  position: relative;
+  box-sizing: border-box;
+  width: 1.5rem;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 2px solid transparent;
+  border-radius: 0.25rem 0.25rem 0 0;
+}
+
+.freeunit-house:nth-child(3n) {
+  height: 2.5rem;
+}
+
+.freeunit-house:nth-child(5n) {
+  height: 1.75rem;
+}
+
+.freeunit-house a {
+  position: absolute;
+  inset: -2px;
+  overflow: hidden;
+  text-indent: 200%;
+  white-space: nowrap;
+}
+
+.freeunit-house a:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.freeunit-street .freeunit-house--draft {
+  border: 2px dashed #a9b0dc;
+}
+
+.freeunit-house--ready {
+  background: #c8553d;
+}
+
+.freeunit-street .freeunit-house--plot {
+  height: 0.75rem;
+  background: #6a994e;
+}
+
+.freeunit-house--done {
+  background: #52609c;
+}
+
+.freeunit-house--ready::before,
+.freeunit-house--done::before {
+  position: absolute;
+  top: 0.375rem;
+  left: 0.3125rem;
+  width: 0.625rem;
+  height: 0.5rem;
+  content: "";
+  background: #ffd166;
+}
+
+.freeunit-house--dark::before {
+  background: #232a55;
+}

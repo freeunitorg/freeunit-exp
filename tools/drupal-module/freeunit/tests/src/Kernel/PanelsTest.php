@@ -123,7 +123,7 @@ class PanelsTest extends KernelTestBase {
   }
 
   /**
-   * Tests the release panel.
+   * Tests the release panel and the city.
    */
   public function testRelease(): void {
     $file = $this->siteDirectory . '/state.json';
@@ -138,6 +138,22 @@ class PanelsTest extends KernelTestBase {
         'closed_items' => 68,
         'candidate' => ['url' => 'javascript:alert(1)', 'checks' => ['passed' => 78, 'failed' => 0, 'pending' => 0]],
       ],
+      'milestones' => [
+        [
+          'title' => '1.37.4',
+          'open' => [
+            [
+              'number' => 7,
+              'type' => 'pull',
+              'title' => '<i>Fix</i>',
+              'draft' => TRUE,
+              'url' => 'https://github.com/freeunitorg/freeunit/pull/7',
+            ],
+            ['number' => 8, 'type' => 'pull', 'title' => 'Bad', 'draft' => FALSE, 'url' => 'javascript:alert(2)'],
+          ],
+        ],
+        ['title' => '1.38.1', 'open' => []],
+      ],
     ]));
     $this->setSetting('freeunit_project', $file);
     $this->assertSame(['project' => NULL], $this->container->get(Collector::class)->collect());
@@ -145,6 +161,12 @@ class PanelsTest extends KernelTestBase {
     $this->assertStringContainsString('Done: 68 of 87', $text);
     $this->assertStringContainsString('78 passed', $text);
     $this->assertStringNotContainsString('javascript', $this->getRawContent());
+
+    $text = $this->text($this->container->get(Panels::class)->city());
+    $this->assertStringContainsString('1.37.4: 1 open, 68 done', $text);
+    $this->assertStringContainsString('#7, draft: &lt;i&gt;Fix&lt;/i&gt;', $text);
+    $this->assertStringNotContainsString('1.38.1', $text, 'An empty street is left out.');
+    $this->assertStringNotContainsString('javascript:', $this->getRawContent());
   }
 
   /**
@@ -152,7 +174,7 @@ class PanelsTest extends KernelTestBase {
    */
   public function testBlocks(): void {
     $manager = $this->container->get('plugin.manager.block');
-    foreach (['freeunit_server', 'freeunit_runs', 'freeunit_release'] as $id) {
+    foreach (['freeunit_server', 'freeunit_runs', 'freeunit_release', 'freeunit_city'] as $id) {
       $block = $manager->createInstance($id);
       $this->assertNotEmpty($block->build());
       $this->assertFalse($block->access(new AnonymousUserSession()));

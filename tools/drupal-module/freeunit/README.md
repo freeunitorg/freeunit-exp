@@ -6,8 +6,9 @@ changes the server. Drupal 12 and PHP 8.5 are needed.
 What it adds:
 
 - the page "Reports > FreeUnit" (`/admin/reports/freeunit`);
-- three blocks with the same panels: "FreeUnit server", "Scheduled runs" and
-  "FreeUnit release". They fit a block region or the contributed
+- four blocks with the same panels: "FreeUnit server", "Scheduled runs",
+  "FreeUnit release" and "FreeUnit city". They fit a block region or the
+  contributed
   [Dashboard](https://www.drupal.org/project/dashboard) module;
 - the command `vendor/bin/dr freeunit:collect`, which fetches the data;
 - a line on the status report. It warns when nothing was collected, when the
@@ -31,7 +32,7 @@ $settings['freeunit_status'] = 'unix:/run/freeunit/status.sock';
 // ... or a file with the answer to GET /status, for 1.37.
 $settings['freeunit_status'] = '/run/freeunit/status.json';
 
-// The public state of the FreeUnit project, for the release panel.
+// The public state of the FreeUnit project, for the release panel and the city.
 $settings['freeunit_project'] = 'https://raw.githubusercontent.com/andypost/freeunit-model/state/state.json';
 ```
 
@@ -61,6 +62,14 @@ The panel reads the key-value collection `freeunit_jobs.runs`, which the
 scheduler prototype in `tools/drupal-scheduler` (freeunit-exp#210) writes. It is
 empty without that scheduler. A run without an end is "running" until its
 timeout, and "killed" after it.
+
+## The city
+
+A street is a milestone, a house is an open issue or pull request, and a click
+leads to it on GitHub. A dashed outline is a draft, a lit house is in review, a
+low plot is an issue. The script adds the finished houses of the next release
+and blinks a window now and then; it stays still for people who ask for reduced
+motion. Without JavaScript the houses are there, without the finished ones.
 
 ## Not here
 

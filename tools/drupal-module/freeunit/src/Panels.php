@@ -146,6 +146,78 @@ class Panels {
   }
 
   /**
+   * The open work as a city: a street per milestone, a house per item.
+   *
+   * It is a list of links. The style sheet turns the links into houses, and the
+   * script adds the finished houses and the lights.
+   */
+  public function city(): array {
+    $build = $this->start('project');
+    $data = $this->collector->get('project')['data'];
+    if (!$data) {
+      return $build;
+    }
+    $next = $data['next_release'];
+    $streets = [];
+    foreach ($data['milestones'] ?? [] as $milestone) {
+      $title = (string) ($milestone['title'] ?? '?');
+      $houses = [];
+      foreach ($milestone['open'] ?? [] as $item) {
+        $url = (string) ($item['url'] ?? '');
+        if (!str_starts_with($url, 'https://github.com/')) {
+          continue;
+        }
+        [$class, $state] = match (TRUE) {
+          ($item['type'] ?? '') !== 'pull' => ['plot', $this->t('issue')],
+          !empty($item['draft']) => ['draft', $this->t('draft')],
+          default => ['ready', $this->t('in review')],
+        };
+        $name = $this->t('#@number, @state: @title', [
+          '@number' => $item['number'] ?? '?',
+          '@state' => $state,
+          '@title' => $item['title'] ?? '',
+        ]);
+        $houses[] = [
+          '#type' => 'link',
+          '#title' => $name,
+          '#url' => Url::fromUri($url),
+          '#attributes' => ['title' => $name],
+          '#wrapper_attributes' => ['class' => ['freeunit-house', "freeunit-house--$class"]],
+        ];
+      }
+      // Only the next release has a count of the finished items.
+      $done = $title === ($next['milestone'] ?? NULL) ? (int) ($next['closed_items'] ?? 0) : 0;
+      if (!$houses && !$done) {
+        continue;
+      }
+      $streets[] = [
+        '#theme' => 'item_list',
+        '#title' => $done
+          ? $this->t('@milestone: @open open, @done done', [
+            '@milestone' => $title,
+            '@open' => count($houses),
+            '@done' => $done,
+          ])
+          : $this->t('@milestone: @open open', ['@milestone' => $title, '@open' => count($houses)]),
+        '#items' => $houses,
+        '#attributes' => ['class' => ['freeunit-street'], 'data-done' => $done],
+      ];
+    }
+    $build['city'] = [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['freeunit-city']],
+      '#attached' => ['library' => ['freeunit/city']],
+      'streets' => $streets,
+      'legend' => [
+        '#type' => 'html_tag',
+        '#tag' => 'p',
+        '#value' => $this->t('Dashed: draft. Red: in review. Green: issue. Blue: done.'),
+      ],
+    ];
+    return $build;
+  }
+
+  /**
    * Starts a panel with the age of its data and the last error.
    */
   protected function start(string $name): array {

@@ -84,7 +84,7 @@ class Collector {
     }
     return [
       'time' => strtotime($data['generated_at'] ?? '') ?: NULL,
-      'data' => array_intersect_key($data, array_flip(['latest_release', 'next_release'])),
+      'data' => array_intersect_key($data, array_flip(['latest_release', 'next_release', 'milestones'])),
     ];
   }
 

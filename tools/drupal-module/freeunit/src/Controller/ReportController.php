@@ -23,6 +23,7 @@ class ReportController extends ControllerBase {
       'server' => [$this->t('Server'), $this->panels->server()],
       'runs' => [$this->t('Scheduled runs'), $this->panels->runs(20)],
       'release' => [$this->t('FreeUnit release'), $this->panels->release()],
+      'city' => [$this->t('FreeUnit city'), $this->panels->city()],
     ];
     foreach ($panels as $name => [$title, $panel]) {
       $build[$name] = [
