@@ -1,7 +1,7 @@
 #!/bin/sh
 # cmp.sh: quick table, server on cpu 0, client on cpus 2,3
 L=$(cd "$(dirname "$0")/.." && pwd); p=${P:-17020}
-for v in ${V:-ossl35 rust wasm-hostcrypto wasm-softcrypto}; do
+for v in ${V:-ossl35 rust wasm-hostcrypto}; do
   env $E taskset -c 0 $L/bin/lab-$v $p $L/lab/cert.pem $L/lab/key.pem 2>/tmp/cmp-$v.log & s=$!
   sleep ${WAIT:-3.5}
   for z in ${Z:-0 100 10000 1000000}; do

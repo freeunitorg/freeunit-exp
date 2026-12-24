@@ -43,6 +43,12 @@ feature, and nothing here goes into a release.
 | `wasm-hostcrypto` | quinn-proto in Wasmtime 48.0.12 | on the host |
 | `wasm-softcrypto` | quinn-proto in Wasmtime 48.0.12 | in the guest, pure Rust |
 
+`wasm-softcrypto` is measured but no longer built. Its only TLS provider,
+`rustls-rustcrypto` 0.0.2-alpha, pins `rsa`, `curve25519-dalek`, `crypto-bigint` and
+`rustls-webpki` 0.102 with open security advisories (RUSTSEC-2023-0071, -2026-0387,
+-2026-0620, -2026-0382 and four more). To build it for a measurement only, apply
+`patches/wasm-softcrypto.patch` and drop `--locked` in `wasm/build.sh`.
+
 The C variants use nghttp3 1.20.0. All variants implement `lab/lab.h` and send
 the same answers. The answer is a block of memory, so there is no routing, no
 file and no application: these numbers are a lower bound of the real cost.

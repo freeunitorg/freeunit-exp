@@ -1,6 +1,6 @@
 #!/bin/sh
-# bin/lab-rust, bin/lab-wasm-hostcrypto, bin/lab-wasm-softcrypto.
-#   build.sh [rust|wasm-hostcrypto|wasm-softcrypto]...   (default: all)
+# bin/lab-rust, bin/lab-wasm-hostcrypto.
+#   build.sh [rust|wasm-hostcrypto]...   (default: all)
 # Needs: rustup target add wasm32-wasip1, a C compiler, crates.io.
 set -e
 W=$(cd "$(dirname "$0")" && pwd)
@@ -8,7 +8,7 @@ L=$(dirname "$W")
 J=${JOBS:-2}
 cd "$W"
 mkdir -p "$L/bin" out
-[ $# -gt 0 ] || set -- rust wasm-hostcrypto wasm-softcrypto
+[ $# -gt 0 ] || set -- rust wasm-hostcrypto
 
 lib() { # feature
     nice cargo build --locked -j "$J" --release -p labhost --features "$1" \

@@ -3,7 +3,7 @@
 L=$(cd "$(dirname "$0")/../.." && pwd); W=$L/wasm; p=${P:-17040}; k="$L/lab/cert.pem $L/lab/key.pem"
 py=$W/out/venv/bin/python; hl="timeout 60 $L/bin/h2load --h3"
 sum() { grep -E "^(requests|finished|Lab)" | tr '\n' ' '; echo; }
-[ $# -gt 0 ] || set -- rust wasm-hostcrypto wasm-softcrypto
+[ $# -gt 0 ] || set -- rust wasm-hostcrypto
 for v in "$@"; do
   t=wasm; [ "$v" = rust ] && t=native
   echo "=== $v"

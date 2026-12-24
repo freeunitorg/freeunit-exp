@@ -4,13 +4,9 @@
 
 #[cfg(feature = "hostcrypto")]
 mod hostcrypto;
-#[cfg(feature = "softcrypto")]
-mod softcrypto;
 
 #[cfg(feature = "hostcrypto")]
 use hostcrypto as backend;
-#[cfg(feature = "softcrypto")]
-use softcrypto as backend;
 
 use bytes::Bytes;
 use h3core::abi::*;
