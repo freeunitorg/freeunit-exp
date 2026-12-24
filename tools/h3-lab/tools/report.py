@@ -93,6 +93,14 @@ for name, title in (('workers_shrink', 'listen_threads goes from 2 to 1'),
             cells.setdefault((d['v'], key), []).append(v)
     table('Router threads: ' + title, cells, 0)
 
+cells = collections.OrderedDict()
+for d in rows('workers_leave'):
+    r = d['r']
+    lost = r.get('lost', 0) + r['failed']
+    for key, v in (('answered', r['succeeded']), ('lost', lost), ('the thread is gone after, s', r['gone_s'])):
+        cells.setdefault((d['load'] + ', ' + d['v'], key), []).append(v)
+table('Router threads: one of two leaves', cells, 2)
+
 bench('workers_detour', 'Router threads, 1 MB files: latency p99, ms', lambda r: r['lat_us']['p99'] / 1000)
 
 for q in ('p50', 'p99'):

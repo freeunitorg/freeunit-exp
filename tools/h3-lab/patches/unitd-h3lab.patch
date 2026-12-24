@@ -29,10 +29,10 @@ index 647459a..7d246f6 100644
  fi
 diff --git a/src/nxt_h3lab.c b/src/nxt_h3lab.c
 new file mode 100644
-index 0000000..b9d4af8
+index 0000000..4a61c5f
 --- /dev/null
 +++ b/src/nxt_h3lab.c
-@@ -0,0 +1,1498 @@
+@@ -0,0 +1,1551 @@
 +
 +/*
 + * HTTP/3 lab, not for production.  Runs a QUIC backend (see lab.h) in the
@@ -70,6 +70,8 @@ index 0000000..b9d4af8
 + *                  wait        keep the thread until its connections end, and
 + *                              pass new ones to the other workers
 + *                  close       close its connections at once
++ *   NXT_H3LAB_DRAIN_MS=<ms>      with "wait": close what is left after that
++ *                                time, 30000 by default, 0 for no limit
 + *   NXT_H3LAB_STATS_TRIGGER      when this file appears, statistics are added
 + *                                to the statistics file, then it is removed
 + *   NXT_H3LAB_STATS_FILE         default: the trigger name + ".json"
@@ -187,6 +189,7 @@ index 0000000..b9d4af8
 +    uint8_t             poked;           /* 1 bit; under h3_lock */
 +    nxt_work_t          poke_work;
 +    nxt_work_t          drain_work;
++    nxt_timer_t         drain_timer;
 +
 +    nxt_timer_t         stats_timer;
 +    const char          *trigger;
@@ -207,6 +210,7 @@ index 0000000..b9d4af8
 +static int h3_live_worker(const void *from);
 +static void h3_parcels_post(void);
 +static void h3_drain_check(nxt_task_t *task, void *obj, void *data);
++static void h3_drain_limit(nxt_task_t *task, void *obj, void *data);
 +static void h3_drain_finish(nxt_task_t *task, void *obj, void *data);
 +static void h3_parcel_handler(nxt_task_t *task, void *obj, void *data);
 +static void h3_engine_request(void *arg, lab_req_t *req);
@@ -671,13 +675,18 @@ index 0000000..b9d4af8
 + * Those are passed on to other workers, which answer with their own
 + * connection IDs, so only the first packets take the detour.
 + *
-+ * The thread exits when nothing is left here and in the listeners.
++ * The clients get GOAWAY, so they finish their requests and come again.  What
++ * is left when the time is over is closed.  The thread exits when nothing is
++ * left here and in the listeners.
 + */
 +
 +void
 +nxt_h3lab_quit(nxt_task_t *task)
 +{
-+    const char  *drain;
++    int                 limit;
++    const char          *drain;
++    nxt_timer_t         *timer;
++    nxt_event_engine_t  *engine;
 +
 +    if (h3_self == NULL || h3lab.mode != H3_ENGINE || h3lab.srv == NULL
 +        || h3lab.stopped || lab_backend.drain == NULL)
@@ -692,12 +701,50 @@ index 0000000..b9d4af8
 +    h3lab.draining = 1;
 +    pthread_mutex_unlock(&h3_lock);
 +
-+    lab_backend.drain(h3lab.srv);
-+
 +    nxt_log(task, NXT_LOG_NOTICE, "h3lab: worker %d leaves, %uL connections",
 +            h3lab.worker, lab_backend.stats(h3lab.srv)->conns_now);
 +
-+    h3_drain_check(task, NULL, NULL);
++    lab_backend.drain(h3lab.srv, h3lab.closing);
++
++    engine = h3lab.engine;
++    limit = h3_env("NXT_H3LAB_DRAIN_MS", 30000);
++
++    if (!h3lab.closing && limit != 0) {
++        timer = &h3lab.drain_timer;
++
++        timer->work_queue = &engine->fast_work_queue;
++        timer->handler = h3_drain_limit;
++        timer->task = &engine->task;
++        timer->log = engine->task.log;
++        timer->bias = NXT_TIMER_DEFAULT_BIAS;
++
++        nxt_timer_add(engine, timer, limit);
++    }
++
++    h3_engine_after(task);
++}
++
++
++static void
++h3_drain_limit(nxt_task_t *task, void *obj, void *data)
++{
++    uint64_t  left;
++
++    if (h3_self == NULL || h3lab.stopped || h3lab.closing) {
++        return;
++    }
++
++    left = lab_backend.stats(h3lab.srv)->conns_now;
++
++    if (left != 0) {
++        nxt_log(task, NXT_LOG_WARN, "h3lab: worker %d closes %uL connections, "
++                "they did not end in time", h3lab.worker, left);
++    }
++
++    h3lab.closing = 1;
++    lab_backend.drain(h3lab.srv, 1);
++
++    h3_engine_after(task);
 +}
 +
 +
@@ -755,22 +802,22 @@ index 0000000..b9d4af8
 +    int          fd;
 +    nxt_h3lab_t  *prev;
 +
-+    /* First packets that came meanwhile go to the others. */
-+
-+    (void) lab_backend.readable(h3lab.srv);
-+    h3_parcels_post();
-+
 +    h3_dump("exit");
 +
-+    h3lab.stopped = 1;
 +    fd = h3lab.event.fd;
 +
 +    nxt_timer_disable(h3lab.engine, &h3lab.timer);
++    nxt_timer_disable(h3lab.engine, &h3lab.drain_timer);
 +    nxt_fd_event_delete(h3lab.engine, &h3lab.event);
 +    nxt_fd_event_cancel_changes(h3lab.engine, &h3lab.event);
 +
-+    lab_backend.destroy(h3lab.srv);
-+    h3lab.srv = NULL;
++    /*
++     * First packets of new clients go to the others.  Many come just now,
++     * because the clients of this worker connect again, and what is in the
++     * socket when it is closed is lost: such a client waits for a second.
++     */
++
++    while (lab_backend.readable(h3lab.srv)) { /* void */ }
 +
 +    pthread_mutex_lock(&h3_lock);
 +
@@ -790,6 +837,12 @@ index 0000000..b9d4af8
 +    }
 +
 +    pthread_mutex_unlock(&h3_lock);
++
++    h3_parcels_post();
++    h3lab.stopped = 1;
++
++    lab_backend.destroy(h3lab.srv);
++    h3lab.srv = NULL;
 +
 +    nxt_log(task, NXT_LOG_NOTICE, "h3lab: worker %d is gone", h3lab.worker);
 +

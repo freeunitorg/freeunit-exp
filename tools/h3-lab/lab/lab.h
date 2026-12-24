@@ -88,8 +88,9 @@ typedef struct {
     void        (*inject)(lab_srv_t *srv, const uint8_t *p, size_t len,
                     const void *from);
 
-    /* No new connections from now on; the present ones go on. */
-    void        (*drain)(lab_srv_t *srv);
+    /* No new connections from now on.  With close = 0 the clients get GOAWAY
+       and each connection ends after its last answer; with 1 all end now. */
+    void        (*drain)(lab_srv_t *srv, int close);
 
     lab_stats_t *(*stats)(lab_srv_t *srv);
     void        (*destroy)(lab_srv_t *srv);

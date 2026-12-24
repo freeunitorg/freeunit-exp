@@ -34,6 +34,8 @@ rm -rf $W; cp -a $L/src/nghttp2 $W; cd $W
 #   H2LOAD_IDLE_MS=N        max_idle_timeout transport parameter (0 = none;
 #                           stock 30000)
 #   H2LOAD_KEEPALIVE_MS=N   QUIC PING after N ms of silence (stock: never)
+#   H2LOAD_RECONNECT=1      open a new connection after GOAWAY, when the last
+#                           answer is there, and after a close; with -D only
 patch -p1 < "$L/patches/h2load.patch"
 
 autoreconf -i >autoreconf.log 2>&1

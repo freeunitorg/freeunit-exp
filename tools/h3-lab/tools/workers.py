@@ -7,6 +7,7 @@
   grow    listen_threads goes from 1 to 2 while clients work
   shrink  listen_threads goes from 2 to 1 while clients work and new ones come
   again   ... and back to 2 while the old engine still has connections
+  leave   listen_threads goes from 2 to 1; clients that follow GOAWAY and others
   detour  every datagram takes the detour, at three rates of 1 MB files
   h1      latency of one HTTP/1.1 client beside HTTP/3 on 1 and 2 engines
   asan    engines come and go in a build with AddressSanitizer
@@ -142,6 +143,48 @@ def shrink(reps, way=('2', '1')):
             print('   ', r, flush=True)
 
 
+def leave(reps):
+    """After 1.5 s one of two engines leaves.  64 clients with 50 requests/s each, or 16 that
+    always load 1 MB.  "follow" clients come again after GOAWAY or a close, like a browser;
+    stock h2load only stops.  "slow": 8 downloads of 10 MB over 200 Mbit/s, 3.4 s in all."""
+    loads = {'1 KB': ['-c', '64', '--rps', '50', '-D', '4', '1000'], '1 MB': ['-c', '16', '-D', '4', '1000000'],
+             'slow': ['-c', '8', '-n', '8', '10000000']}
+    for rep in range(reps):
+        for v, load, drain, limit, follow in (
+                ('close', '1 KB', 'close', 0, 1), ('GOAWAY', '1 KB', 'wait', 30000, 1), ('GOAWAY, stock client', '1 KB', 'wait', 30000, 0),
+                ('close', '1 MB', 'close', 0, 1), ('GOAWAY', '1 MB', 'wait', 30000, 1),
+                ('close', 'slow', 'close', 0, 0), ('GOAWAY', 'slow', 'wait', 30000, 0), ('GOAWAY, limit 1 s', 'slow', 'wait', 1000, 0)):
+            s = Workers(2, 'bpf', 0, 4, ['NXT_H3LAB_DRAIN=' + drain, 'NXT_H3LAB_DRAIN_MS=%d' % limit])
+            port, relay = s.port, None
+            if load == 'slow':
+                port = 14200 + rep
+                relay = subprocess.Popen(['taskset', '-c', '2', 'bin/udprelay', str(port), str(s.port), '--delay-ms', '10',
+                                          '--rate-mbit', '200', '--seed', '1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(0.2)
+            env = dict(os.environ, **({'H2LOAD_RECONNECT': '1'} if follow else {}))
+            a = loads[load]
+            c = subprocess.Popen(['taskset', '-c', '2,3', 'bin/h2load', '--h3', '-m', '1', '-t', '1'] + a[:-1]
+                                 + ['https://127.0.0.1:%d/%s' % (port, a[-1])], stdout=subprocess.PIPE, text=True, env=env)
+            time.sleep(1.5)
+            before, t0 = threads_of(s), time.monotonic()
+            subprocess.run(['./run-unit.sh', 'reconf', s.name, '1'], env=s.env)
+            while threads_of(s) == before and time.monotonic() - t0 < 6:
+                time.sleep(0.005)
+            gone = time.monotonic() - t0
+            out = c.communicate()[0]
+            if relay:
+                relay.terminate()
+            m = re.search(r'reconnects (\d+) after GOAWAY, (\d+) after a close, (\d+) requests lost', out)
+            n = re.search(r'(\d+) succeeded, (\d+) failed', out)
+            s.stop()
+            log = [x.split('h3lab: ')[1].strip() for x in open('run/%s/unit.log' % s.name) if 'h3lab: worker' in x]
+            r = {'succeeded': int(n.group(1)), 'failed': int(n.group(2)), 'gone_s': round(gone, 3), 'log': log}
+            if m:
+                r.update(after_goaway=int(m.group(1)), after_close=int(m.group(2)), lost=int(m.group(3)))
+            rec('workers_leave', v=v, load=load, rep=rep, r=r)
+            print('   ', load, r, flush=True)
+
+
 def again(reps):
     shrink(reps, ('2', '1', '2'))
 
@@ -149,6 +192,7 @@ def again(reps):
 def asan(reps):
     global PAIR
     PAIR = 'ngtcp2-ossl35-asan'
+    os.environ['H2LOAD_RECONNECT'] = '1'
     for rep in range(reps):
         for v, drain, way in (('up and down', 'wait', (3, 1, 3, 2, 1, 4, 1)), ('2 1 2, close', 'close', (2, 1, 2)),
                               ('2 1 2, wait', 'wait', (2, 1, 2))):
@@ -232,4 +276,4 @@ def load(reps):
 
 
 if __name__ == '__main__':
-    {'rebind': rebind, 'nobpf': nobpf, 'grow': grow, 'shrink': shrink, 'again': again, 'detour': detour, 'h1': h1, 'asan': asan, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])
+    {'rebind': rebind, 'nobpf': nobpf, 'grow': grow, 'shrink': shrink, 'again': again, 'leave': leave, 'detour': detour, 'h1': h1, 'asan': asan, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])

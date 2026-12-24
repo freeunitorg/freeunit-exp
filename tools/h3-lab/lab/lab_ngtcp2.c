@@ -81,6 +81,7 @@ struct conn_s {
     conn_t                  *prev, *next;       /* all connections */
     conn_t                  *dnext;             /* to write */
     uint64_t                expiry;
+    uint64_t                last_call;          /* the time of the last GOAWAY */
     int                     hpos;               /* in the heap, -1 if not */
     uint8_t                 dirty;
 };
@@ -216,6 +217,9 @@ rearm(conn_t *c)
 {
     uint64_t  e = ngtcp2_conn_get_expiry(c->q);
 
+    if (e > c->last_call) {
+        e = c->last_call;
+    }
     if (e != c->expiry) {
         c->expiry = e;
         heap_fix(c->srv, c->hpos);
@@ -296,6 +300,22 @@ mark(conn_t *c)
         *s->dtail = c;
         s->dtail = &c->dnext;
     }
+}
+
+
+/*
+ * GOAWAY in two steps, RFC 9114, 5.2.  The first one has the largest ID: the
+ * client opens no more requests here.  The second one, when the requests that
+ * were on the way have come, has the real one, and later requests are refused.
+ * nghttp3 knows when all others are answered, see conn_write().
+ */
+
+static void
+goaway(conn_t *c)
+{
+    (void) nghttp3_conn_submit_shutdown_notice(c->h3);
+    c->last_call = lab_now() + 2 * ngtcp2_conn_get_pto(c->q);
+    mark(c);
 }
 
 
@@ -534,6 +554,9 @@ q_recv_tx_key(ngtcp2_conn *q, ngtcp2_encryption_level level, void *u)
     {
         return NGTCP2_ERR_CALLBACK_FAILURE;
     }
+    if (c->srv->draining) {
+        goaway(c);
+    }
     return 0;
 }
 
@@ -727,6 +750,7 @@ conn_new(lab_srv_t *s, const ngtcp2_pkt_hd *hd, const ngtcp2_path *path,
     }
     c->srv = s;
     c->expiry = LAB_NEVER;
+    c->last_call = LAB_NEVER;
     c->hpos = -1;
     c->next = s->conns;
     if (c->next != NULL) {
@@ -911,11 +935,14 @@ write_pkt(ngtcp2_conn *q, ngtcp2_path *path, ngtcp2_pkt_info *pi, uint8_t *dest,
     }
 }
 
+static void  conn_close(conn_t *c, int err);
+
 /* -1: the connection is gone, 1: the socket is full. */
 
 static int
 conn_write(conn_t *c)
 {
+    int                  r;
     size_t               gso;
     lab_srv_t            *s = c->srv;
     ngtcp2_ssize         n;
@@ -930,10 +957,19 @@ conn_write(conn_t *c)
         return -1;
     }
     rearm(c);
-    if (n == 0) {
-        return 0;
+    r = 0;
+    if (n != 0) {
+        r = send_tx(s, (struct sockaddr_in *) ps.path.remote.addr, n, gso);
     }
-    return send_tx(s, (struct sockaddr_in *) ps.path.remote.addr, n, gso);
+    if (s->draining && c->h3 != NULL && nghttp3_conn_is_drained2(c->h3)) {
+        if (r != 0) {
+            mark(c);
+            return r;
+        }
+        conn_close(c, 0);
+        return -1;
+    }
+    return r;
 }
 
 static void
@@ -1135,6 +1171,10 @@ ng_timer(lab_srv_t *s)
         if (late > s->st.late_max) {
             s->st.late_max = late;
         }
+        if (c->last_call <= now) {
+            c->last_call = LAB_NEVER;
+            (void) nghttp3_conn_shutdown(c->h3);
+        }
         r = ngtcp2_conn_handle_expiry(c->q, now);
         if (r != 0) {
             conn_close(c, r);
@@ -1184,9 +1224,20 @@ ng_respond(lab_srv_t *s, lab_req_t *r, int status)
 }
 
 static void
-ng_drain(lab_srv_t *s)
+ng_drain(lab_srv_t *s, int close)
 {
+    conn_t  *c, *next;
+
+    for (c = s->conns; c != NULL; c = next) {
+        next = c->next;
+        if (close) {
+            conn_close(c, 0);
+        } else if (c->h3 != NULL && !s->draining) {
+            goaway(c);
+        }
+    }
     s->draining = 1;
+    write_all(s);
 }
 
 static lab_stats_t *

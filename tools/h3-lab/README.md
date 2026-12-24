@@ -21,8 +21,8 @@ feature, and nothing here goes into a release.
    the connection ID names the thread and a small BPF program reads it. With the
    hash of the kernel alone, connections hang when a client's address changes, and
    also when `listen_threads` grows. Two threads give about twice the requests.
-   When `listen_threads` goes down, the leaving engine can finish its connections
-   and hand new clients over, so nothing is lost. The program needs no privileges and
+   When `listen_threads` goes down, the leaving engine sends GOAWAY, finishes its
+   requests and hands new clients over, so nothing is lost. The program needs no privileges and
    works in a default Docker container; where it does not, the threads pass datagrams
    on to each other and the log says so.
 5. The engine needs three things: a timer without bias, a clock finer than
@@ -214,11 +214,11 @@ load table: 12.4 us instead of 7.0 for 100 B, 22 instead of 16 for 10 KB, 1479 i
 ### Fewer `listen_threads`
 
 `NXT_H3LAB_DRAIN=wait`: the leaving engine keeps its thread and its socket until its
-connections end. The kernel still gives it new clients. It hands their first packets to
+connections end. Its clients get GOAWAY (see below). The kernel still gives it new clients. It hands their first packets to
 another engine, which answers with an ID of its own, so the next packets go there
 directly. No change of the BPF program is needed. `close` ends the connections at once.
 
-64 old clients work for 5 seconds, the change comes after 1.5 seconds, then new
+This table is from before GOAWAY. 64 old clients work for 5 seconds, the change comes after 1.5 seconds, then new
 clients come one after another. Medians of 3 runs:
 
 | | old clients answered | new clients served | the thread is gone |
@@ -234,14 +234,41 @@ than with a browser. With AddressSanitizer (`tools/workers.py asan`, rows in
 threads, give no report. The first version of the patch leaked 1.9 KB for each engine
 that left; that is fixed.
 
+**GOAWAY.** The leaving engine says it in two steps (RFC 9114, 5.2). The first GOAWAY has
+the largest stream ID: open no more requests here. The second one, two probe timeouts
+later, has the real ID, and the server refuses requests after it. When all are answered,
+the server closes the connection. What is left after `NXT_H3LAB_DRAIN_MS` (30 seconds by
+default) is closed, and the log says how many.
+
+`listen_threads` goes from 2 to 1 under load. "Lost" are requests that began and got no
+full answer. The first clients follow GOAWAY and also come again after a close, as a
+browser does (`H2LOAD_RECONNECT=1`). The downloads are 8 files of 10 MB over 200 Mbit/s.
+Ranges of 3 runs:
+
+| | 50 requests/s from each of 64 clients: lost | 16 clients load 1 MB: lost | 8 slow downloads: lost | the thread is gone after |
+|---|---|---|---|---|
+| close | 0 | 6 to 10 | 4 to 7 | 0.02 s |
+| GOAWAY | 0 | 0 | 0 | 0.03 s; downloads 1.2 to 2.5 s |
+| GOAWAY, limit 1 s | not run | not run | 3 to 7 | 0.97 s |
+
+- Closing at once loses each answer that is under way. GOAWAY loses none, and with
+  clients that follow it the thread is free as fast.
+- A client that does not come again by itself stops, but the thread is free after 0.07 s,
+  because the server closes the connection after the second GOAWAY.
+- The clients come again just when the old socket closes, and a first packet that is still
+  in it is lost; such a client waits for a second. The first version lost 4 to 218 of 9600
+  requests in this way (6 runs, seen as requests that were not sent). Now the engine
+  empties the socket right before it closes it: 3 to 63 of 9600, about what a new
+  connection costs.
+
 What is left:
 
 - The kernel moves the last socket into the place of a closed one, so engines can leave
   only from the end. In the last row the old thread stays, idle, until the newer one
   goes. An eBPF program with a socket map has fixed places and would not need this;
   it was not tried.
-- A client that never leaves keeps the thread. The server should send GOAWAY and set a
-  time limit; the lab does neither. This is the next step.
+- After a close by the time limit the server forgets the connection. If that one packet
+  is lost, the client waits for its own timeout; a stateless reset would tell it.
 - A handshake that is under way while the number of sockets changes can land on another
   engine and start again.
 
@@ -304,7 +331,7 @@ File and line are of FreeUnit `f4c3d9d`.
 
 ## Not measured
 
-Real network cards, more than two busy router threads, GOAWAY, 0-RTT, request bodies,
+Real network cards, more than two busy router threads, 0-RTT, request bodies,
 real applications behind HTTP/3, browsers, ARM.
 
 ## Run it
@@ -320,7 +347,7 @@ sh lab/build-ngtcp2.sh; sh lab/build-ossl.sh; sh wasm/build.sh
 python3 tools/measure.py backends ngtcp2-ossl35,ossl41,rust 3
 python3 tools/measure.py hosts ngtcp2-ossl35 3
 python3 tools/measure.py neighbours 0
-python3 tools/workers.py rebind 3             # also: nobpf, grow, shrink, again, load, detour, h1
+python3 tools/workers.py rebind 3             # also: nobpf, grow, shrink, again, leave, load, detour, h1
 python3 tools/report.py                      # the tables of this page
 ```
 
