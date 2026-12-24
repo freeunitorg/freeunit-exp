@@ -20,6 +20,12 @@ function unit_handle_request(callable $handler): bool {
   return TRUE;
 }
 
+/** The server's function: it only records what it is asked for. */
+function unit_reset_statics(array $prefixes, array $keep = []): int {
+  $GLOBALS['asked'] = [$prefixes, $keep];
+  return 0;
+}
+
 final class Shop {
   public static array $items = ['boot'];
   public static ?string $user = NULL;
@@ -83,7 +89,7 @@ same('a handler that a request took away is back', $before[10], $popped);
 
 // Statics: back to the value after the start, not to the declared one.
 Shop::$items = ['boot', 'config'];
-$shop = requests([new Statics(['Shop'], keep: ['Shop::kept'])], function () {
+$shop = requests([new Statics(['Shop'], keep: ['Shop::kept', 'Visits'])], function () {
   Shop::$items[] = 'book';
   Shop::$user = 'alice';
   Shop::$kept = 1;
@@ -92,6 +98,7 @@ $shop = requests([new Statics(['Shop'], keep: ['Shop::kept'])], function () {
   ShopLate::$n = 7;
 }, fn() => [Shop::$items, Shop::$user, Shop::$kept, ShopLate::$n]);
 same('Statics', [['boot', 'config'], NULL, 1, 0], $shop);
+same('Statics: the server gets names of functions only', [['Shop'], ['visits' => TRUE]], $asked);
 same('a typed property without a default is named', TRUE, str_contains(file_get_contents($log), 'Shop::$typed has a type and no default value'));
 
 // Globals.

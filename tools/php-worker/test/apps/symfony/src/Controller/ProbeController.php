@@ -28,9 +28,18 @@ class ProbeController extends AbstractController {
       'pi' => (string) M_PI,
       'locale' => setlocale(LC_ALL, 0),
       'sessions' => basename(session_save_path()),
+      'cookie' => [ini_get('session.name'), ini_get('session.cookie_path')],
       'post' => $request->request->all(),
       'handler' => get_debug_type(is_array($handler) ? $handler[0] : $handler),
     ]);
+  }
+
+  /** Must not reach the next request. */
+  #[Route('/rename')]
+  public function rename(): Response {
+    session_name('OTHER');
+    session_set_cookie_params(['path' => '/shop']);
+    return new Response('renamed');
   }
 
   #[Route('/page', name: 'page')]

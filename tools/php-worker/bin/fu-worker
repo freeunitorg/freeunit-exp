@@ -79,10 +79,11 @@ function workerScript(string $dir, array $app): string {
   $watch = "['" . implode("', '", WATCH[$app['name']]) . "']";
   $watch = $watch === "['']" ? '' : ", $watch";
   $about = trim("{$app['name']} {$app['version']}");
-  // Framework services that live on set their session settings only once.
+  // Symfony's file handler lives on and sets the path only when it is created.
+  $keep = $app['name'] === 'symfony' ? "keep: ['session.save_path']" : '';
   [$use, $parts] = $app['name'] === 'own'
     ? ['Environment, Front, Globals, Limits, Loop, Reload, Statics', "new Environment(), new Statics(['']), new Globals(), new Limits()"]
-    : ['Environment, Front, Limits, Loop, Reload', "new Environment(keep: ['session.']), new Limits()"];
+    : ['Environment, Front, Limits, Loop, Reload', "new Environment($keep), new Limits()"];
   $start = match ($app['name']) {
     'laravel' => <<<PHP
       Loop::install(\$parts);
@@ -241,8 +242,10 @@ function check(string $classic, string $worker, string $file, ?string $audit, ?s
         echo "DIFFERS: $line (round $round, visitor $who)\n";
         for ($k = 0; ($answers['classic'][$k] ?? NULL) === ($answers['worker'][$k] ?? NULL); $k++) {
         }
+        // The bytes that are equal give NUL in the XOR.
+        $same = strspn(($answers['classic'][$k] ?? '') ^ ($answers['worker'][$k] ?? ''), "\0");
         foreach ($answers as $side => $text) {
-          printf("  %-8s %s\n", $side, substr(trim($text[$k] ?? '(end)'), 0, 160));
+          printf("  %-8s %s\n", $side, substr($text[$k] ?? '(end)', max(0, $same - 60), 160));
         }
       }
     }

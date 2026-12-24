@@ -18,12 +18,20 @@ Route::match(['get', 'post'], '/state', function (Illuminate\Http\Request $reque
         'zone' => date_default_timezone_get(),
         'pi' => (string) M_PI,
         'locale' => setlocale(LC_ALL, 0),
+        'cookie' => [ini_get('session.name'), ini_get('session.cookie_path')],
         'app' => [config('app.name'), app()->getLocale()],
         'post' => $request->post(),
     ];
 })->name('state')->withoutMiddleware(
     Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class
 );
+// Must not reach the next request.
+Route::get('/rename', function () {
+    session_name('OTHER');
+    session_set_cookie_params(['path' => '/shop']);
+
+    return 'renamed';
+});
 Route::get('/page', fn () => Illuminate\Support\Facades\Blade::render(
     '<a href="{{ route("state") }}">{{ $name }}</a> {{ csrf_token() }}',
     ['name' => request('name', 'nobody')]

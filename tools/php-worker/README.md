@@ -70,8 +70,9 @@ A part of your own extends `FreeUnit\Worker\Part` and has up to three functions:
 
 - "Put back" means the state after the start of the application. A service that
   sets an ini value once, when the first request creates it, loses the value
-  after that request. Name such settings: `new Environment(keep: ['session.'])`,
-  which `init` does for frameworks. `check` finds these cases.
+  after that request. Name such settings, and only them. For Symfony `init`
+  writes `new Environment(keep: ['session.save_path'])`. `check` finds these
+  cases.
 - A static property with a type and no default value cannot be put back. The log
   names it once for each process.
 - An object in a static property stays, with what a request changed inside it.
@@ -89,8 +90,8 @@ A part of your own extends `FreeUnit\Worker\Part` and has up to three functions:
 with new projects of Symfony 7.4.27, Laravel 13.49 and CodeIgniter 4.7.7. Their
 test routes change the time zone, ini settings, the locale and error handlers.
 
-- `check`, 32 comparisons for each framework: sessions of two visitors, a form,
-  redirects, 404, 500, static files: 0 differences.
+- `check`, 36 comparisons for each framework: sessions of two visitors, a form,
+  a renamed session cookie, redirects, 404, 500, static files: 0 differences.
 - Load, 3000 requests of 8 visitors, 4 processes, each replaced after 200
   requests: no failed request, no answer for the wrong visitor.
 - Memory of one process over 3000 requests: 4 KB of growth or less after the
@@ -99,13 +100,13 @@ test routes change the time zone, ini settings, the locale and error handlers.
 - A worker without the parts, for the same small application: `check` refuses it
   and `Audit` names all eight places that leak.
 
-Median time of the 32 requests, one client, PHP 8.5:
+Median time of the 36 requests, one client, PHP 8.5:
 
 | | classic | worker | private memory of a process |
 | --- | --- | --- | --- |
-| Symfony | 2.8 ms | 1.3 ms | 7 MB |
-| Laravel | 6.9 ms | 2.4 ms | 29 MB |
-| CodeIgniter | 2.8 ms | 2.2 ms | 8 MB |
+| Symfony | 2.8 ms | 1.2 ms | 7 MB |
+| Laravel | 8.1 ms | 3.0 ms | 29 MB |
+| CodeIgniter | 3.8 ms | 2.8 ms | 8 MB |
 
 The gain is the start of the framework, so a heavy page gains less.
 

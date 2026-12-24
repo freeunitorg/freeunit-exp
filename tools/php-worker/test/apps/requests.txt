@@ -6,6 +6,8 @@
 /page?name=eve
 /page
 POST /state a=1&b[]=2
+/rename
+/state
 /go
 /index.php/state
 /missing

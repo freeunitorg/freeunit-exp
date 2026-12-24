@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -299,7 +300,11 @@ try:
     report(not alerts, f'log: {len(alerts)} alerts {alerts[:3]}')
 finally:
     unitd.terminate()
-    unitd.wait()
+    try:
+        unitd.wait(20)
+    except subprocess.TimeoutExpired:
+        os.killpg(unitd.pid, signal.SIGKILL)
+        report(False, 'unitd did not exit after SIGTERM')
 
 print(f'{failed} failed, the log is {tmp}/log' if failed else 'all passed')
 sys.exit(failed > 0)

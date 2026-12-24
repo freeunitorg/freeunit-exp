@@ -21,8 +21,18 @@ class Probe extends BaseController
             'zone'   => date_default_timezone_get(),
             'pi'     => (string) M_PI,
             'locale' => setlocale(LC_ALL, 0),
+            'cookie' => [ini_get('session.name'), ini_get('session.cookie_path')],
             'post'   => $this->request->getPost(),
         ]);
+    }
+
+    /** Must not reach the next request. */
+    public function rename(): string
+    {
+        session_name('OTHER');
+        session_set_cookie_params(['path' => '/shop']);
+
+        return 'renamed';
     }
 
     public function page(): string

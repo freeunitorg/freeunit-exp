@@ -26,7 +26,8 @@ final class Statics extends Part {
    *   Beginnings of the class names; '' takes all classes. Functions are always
    *   put back.
    * @param string[] $keep
-   *   What must stay: "Class::property", "function" or "Class::method".
+   *   What must stay: "Class::property" or "function". The server cannot keep
+   *   the variables of one method: leave its class out of $prefixes.
    */
   public function __construct(private array $prefixes, private array $keep = []) {
   }
@@ -50,7 +51,8 @@ final class Statics extends Part {
       }
     }
     if (function_exists('unit_reset_statics')) {
-      unit_reset_statics($this->prefixes, array_fill_keys(array_map(strtolower(...), $this->keep), TRUE));
+      $functions = array_filter($this->keep, fn($name) => !str_contains($name, '::'));
+      unit_reset_statics($this->prefixes, array_fill_keys(array_map(strtolower(...), $functions), TRUE));
     }
   }
 
