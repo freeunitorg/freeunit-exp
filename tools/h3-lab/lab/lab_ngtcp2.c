@@ -94,6 +94,7 @@ struct lab_srv_s {
     conn_t              *dirty, **dtail;
     conn_t              **heap;
     int                 nheap, aheap;
+    int                 draining;
     ngtcp2_cc_algo      cc;
     uint8_t             secret[32];
     uint8_t             rnd[4096];
@@ -1016,6 +1017,10 @@ input(lab_srv_t *s, const uint8_t *p, size_t len, struct sockaddr_in *from,
             }
             return;
         }
+        if (s->draining) {
+            s->conf.on_foreign(s->conf.arg, -1, p, len, from);
+            return;
+        }
         c = conn_new(s, &hd, &path, now);
         if (c == NULL) {
             return;
@@ -1178,6 +1183,12 @@ ng_respond(lab_srv_t *s, lab_req_t *r, int status)
     (void) s;
 }
 
+static void
+ng_drain(lab_srv_t *s)
+{
+    s->draining = 1;
+}
+
 static lab_stats_t *
 ng_stats(lab_srv_t *s)
 {
@@ -1284,5 +1295,5 @@ ng_create(const lab_conf_t *conf)
 
 const lab_backend_t  lab_backend = {
     LAB_NAME, ng_create, ng_readable, ng_writable, ng_want_write, ng_deadline,
-    ng_timer, ng_respond, write_all, ng_inject, ng_stats, ng_destroy,
+    ng_timer, ng_respond, write_all, ng_inject, ng_drain, ng_stats, ng_destroy,
 };

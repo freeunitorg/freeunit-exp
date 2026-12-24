@@ -29,10 +29,10 @@ index 647459a..7d246f6 100644
  fi
 diff --git a/src/nxt_h3lab.c b/src/nxt_h3lab.c
 new file mode 100644
-index 0000000..b8e3a9d
+index 0000000..6593cf3
 --- /dev/null
 +++ b/src/nxt_h3lab.c
-@@ -0,0 +1,1257 @@
+@@ -0,0 +1,1471 @@
 +
 +/*
 + * HTTP/3 lab, not for production.  Runs a QUIC backend (see lab.h) in the
@@ -66,6 +66,10 @@ index 0000000..b8e3a9d
 + *                  wrong       always another worker than that; to measure
 + *   NXT_H3LAB_FORWARD=0          drop a datagram of another worker instead of
 + *                                passing it on
++ *   NXT_H3LAB_DRAIN              what an engine does that listen_threads removes:
++ *                  wait        keep the thread until its connections end, and
++ *                              pass new ones to the other workers
++ *                  close       close its connections at once
 + *   NXT_H3LAB_STATS_TRIGGER      when this file appears, statistics are added
 + *                                to the statistics file, then it is removed
 + *   NXT_H3LAB_STATS_FILE         default: the trigger name + ".json"
@@ -174,6 +178,13 @@ index 0000000..b8e3a9d
 +    uint64_t            foreign;         /* Datagrams of other workers. */
 +    uint64_t            fwd_in;          /* Datagrams from other workers. */
 +    uint64_t            fwd_posts;
++    uint64_t            handed;          /* New ones, passed on by a drain. */
++
++    /* A removed engine. */
++    uint8_t             closing;         /* 1 bit; the thread of the worker */
++    uint8_t             draining;        /* 1 bit; under h3_lock */
++    uint8_t             closed;          /* 1 bit; under h3_lock */
++    nxt_work_t          drain_work;
 +
 +    nxt_timer_t         stats_timer;
 +    const char          *trigger;
@@ -187,10 +198,14 @@ index 0000000..b8e3a9d
 +
 +static void h3_start(nxt_task_t *task, void *obj, void *data);
 +static void h3_engine_start(nxt_task_t *task);
++static void h3_worker_start(nxt_event_engine_t *engine);
 +static int h3_steer(int fd, const char *steer, int workers);
 +static void h3_foreign(void *arg, int worker, const uint8_t *p, size_t len,
 +    const void *from);
++static int h3_live_worker(const void *from);
 +static void h3_parcels_post(void);
++static void h3_drain_check(nxt_task_t *task, void *obj, void *data);
++static void h3_drain_finish(nxt_task_t *task, void *obj, void *data);
 +static void h3_parcel_handler(nxt_task_t *task, void *obj, void *data);
 +static void h3_engine_request(void *arg, lab_req_t *req);
 +static void h3_engine_action(nxt_task_t *task, void *obj, void *data);
@@ -222,7 +237,13 @@ index 0000000..b8e3a9d
 +static void h3_pin(nxt_task_t *task, int cpu);
 +
 +
-+static nxt_h3lab_t        h3_workers[H3_WORKERS_MAX];
++/*
++ * The array and the number of workers change under the lock, and only at the
++ * end, because the kernel numbers the sockets of the port in the same way: it
++ * moves the last one into the place of a closed one.  A worker is not freed.
++ */
++static pthread_mutex_t    h3_lock = PTHREAD_MUTEX_INITIALIZER;
++static nxt_h3lab_t        *h3_workers[H3_WORKERS_MAX];
 +static nxt_atomic_t       h3_nworkers;
 +
 +/* The worker of this thread. */
@@ -236,20 +257,27 @@ index 0000000..b8e3a9d
 +void
 +nxt_h3lab_start(nxt_event_engine_t *engine)
 +{
++    if (getenv("NXT_H3LAB_PORT") != NULL) {
++        pthread_mutex_lock(&h3_lock);
++        h3_worker_start(engine);
++        pthread_mutex_unlock(&h3_lock);
++    }
++}
++
++
++static void
++h3_worker_start(nxt_event_engine_t *engine)
++{
 +    int          i, n, max, port;
 +    const char   *steer;
 +    nxt_task_t   *task;
 +    nxt_h3lab_t  *h;
 +
-+    if (getenv("NXT_H3LAB_PORT") == NULL) {
-+        return;
-+    }
-+
 +    n = h3_nworkers;
 +    max = nxt_min(h3_env("NXT_H3LAB_WORKERS", 1), H3_WORKERS_MAX);
 +
 +    for (i = 0; i < n; i++) {
-+        if (h3_workers[i].engine == engine) {
++        if (h3_workers[i]->engine == engine) {
 +            return;
 +        }
 +    }
@@ -265,7 +293,10 @@ index 0000000..b8e3a9d
 +        return;
 +    }
 +
-+    h = &h3_workers[n];
++    h = calloc(1, sizeof(nxt_h3lab_t));
++    if (h == NULL) {
++        return;
++    }
 +
 +    h->worker = n;
 +    h->engine = engine;
@@ -295,6 +326,7 @@ index 0000000..b8e3a9d
 +        return;
 +    }
 +
++    h3_workers[n] = h;
 +    h3_nworkers = n + 1;
 +
 +    nxt_work_set(&h->start_work, h3_start, &engine->task, h, NULL);
@@ -502,12 +534,24 @@ index 0000000..b8e3a9d
 +    h3_parcel_t       *parcel;
 +    h3_parcel_item_t  item;
 +
-+    h3lab.foreign++;
-+
-+    if (!h3lab.forward || h3lab.mode != H3_ENGINE || h3lab.stopped
-+        || worker >= (int) h3_nworkers)
-+    {
++    if (h3lab.mode != H3_ENGINE || h3lab.stopped) {
 +        return;
++    }
++
++    if (worker == -1) {
++        h3lab.handed++;
++
++        worker = h3_live_worker(from);
++        if (worker == -1) {
++            return;
++        }
++
++    } else {
++        h3lab.foreign++;
++
++        if (!h3lab.forward || worker >= (int) h3_nworkers) {
++            return;
++        }
 +    }
 +
 +    parcel = h3lab.parcels[worker];
@@ -541,6 +585,31 @@ index 0000000..b8e3a9d
 +}
 +
 +
++/* The same worker for the same address: a client may repeat its first packet. */
++
++static int
++h3_live_worker(const void *from)
++{
++    int                 i, n, live[H3_WORKERS_MAX];
++    struct sockaddr_in  sin;
++
++    memcpy(&sin, from, sizeof(sin));
++    n = 0;
++
++    pthread_mutex_lock(&h3_lock);
++
++    for (i = 0; i < (int) h3_nworkers; i++) {
++        if (!h3_workers[i]->draining) {
++            live[n++] = i;
++        }
++    }
++
++    pthread_mutex_unlock(&h3_lock);
++
++    return (n != 0) ? live[ntohs(sin.sin_port) % n] : -1;
++}
++
++
 +static void
 +h3_parcels_post(void)
 +{
@@ -556,16 +625,151 @@ index 0000000..b8e3a9d
 +        }
 +
 +        h3lab.parcels[i] = NULL;
-+        h3lab.fwd_posts++;
 +
-+        engine = h3_workers[i].engine;
++        /* Under the lock, or the engine could be freed meanwhile. */
 +
-+        parcel->work.next = NULL;
-+        nxt_work_set(&parcel->work, h3_parcel_handler, &engine->task, parcel,
-+                     NULL);
++        pthread_mutex_lock(&h3_lock);
 +
-+        nxt_event_engine_post(engine, &parcel->work);
++        if (i < (int) h3_nworkers && !h3_workers[i]->closed) {
++            h3lab.fwd_posts++;
++
++            engine = h3_workers[i]->engine;
++
++            parcel->work.next = NULL;
++            nxt_work_set(&parcel->work, h3_parcel_handler, &engine->task,
++                         parcel, NULL);
++
++            nxt_event_engine_post(engine, &parcel->work);
++            parcel = NULL;
++        }
++
++        pthread_mutex_unlock(&h3_lock);
++
++        free(parcel);
 +    }
++}
++
++
++/*
++ * A removed engine.  Its socket stays in the group, so datagrams of its
++ * connections still find it, and so do new clients, by the hash of the kernel.
++ * Those are passed on to other workers, which answer with their own
++ * connection IDs, so only the first packets take the detour.
++ *
++ * The thread exits when nothing is left here and in the listeners.
++ */
++
++void
++nxt_h3lab_quit(nxt_task_t *task)
++{
++    const char  *drain;
++
++    if (h3_self == NULL || h3lab.mode != H3_ENGINE || h3lab.srv == NULL
++        || h3lab.stopped || lab_backend.drain == NULL)
++    {
++        return;
++    }
++
++    drain = getenv("NXT_H3LAB_DRAIN");
++    h3lab.closing = (drain != NULL && strcmp(drain, "close") == 0);
++
++    pthread_mutex_lock(&h3_lock);
++    h3lab.draining = 1;
++    pthread_mutex_unlock(&h3_lock);
++
++    lab_backend.drain(h3lab.srv);
++
++    nxt_log(task, NXT_LOG_NOTICE, "h3lab: worker %d leaves, %uL connections",
++            h3lab.worker, lab_backend.stats(h3lab.srv)->conns_now);
++
++    h3_drain_check(task, NULL, NULL);
++}
++
++
++nxt_bool_t
++nxt_h3lab_busy(void)
++{
++    return (h3_self != NULL);
++}
++
++
++static void
++h3_drain_check(nxt_task_t *task, void *obj, void *data)
++{
++    nxt_bool_t  last;
++
++    if (h3_self == NULL || !h3lab.draining || h3lab.closed
++        || h3lab.inflight != 0
++        || (!h3lab.closing && lab_backend.stats(h3lab.srv)->conns_now != 0))
++    {
++        return;
++    }
++
++    pthread_mutex_lock(&h3_lock);
++
++    last = (h3lab.worker == (int) h3_nworkers - 1);
++
++    if (last) {
++        h3lab.closed = 1;
++    }
++
++    pthread_mutex_unlock(&h3_lock);
++
++    if (last) {
++        /* No parcels are posted from now on; this work comes after them all. */
++
++        nxt_work_set(&h3lab.drain_work, h3_drain_finish, &h3lab.engine->task,
++                     NULL, NULL);
++        nxt_event_engine_post(h3lab.engine, &h3lab.drain_work);
++    }
++}
++
++
++static void
++h3_drain_finish(nxt_task_t *task, void *obj, void *data)
++{
++    int          fd;
++    nxt_h3lab_t  *prev;
++
++    /* First packets that came meanwhile go to the others. */
++
++    (void) lab_backend.readable(h3lab.srv);
++    h3_parcels_post();
++
++    h3_dump("exit");
++
++    h3lab.stopped = 1;
++    fd = h3lab.event.fd;
++
++    nxt_timer_disable(h3lab.engine, &h3lab.timer);
++    nxt_fd_event_delete(h3lab.engine, &h3lab.event);
++    nxt_fd_event_cancel_changes(h3lab.engine, &h3lab.event);
++
++    lab_backend.destroy(h3lab.srv);
++    h3lab.srv = NULL;
++
++    pthread_mutex_lock(&h3_lock);
++
++    close(fd);
++    h3_nworkers--;
++
++    /* The one before may wait only for its turn. */
++
++    prev = h3_workers[h3_nworkers - 1];
++
++    if (prev->draining && !prev->closed) {
++        nxt_work_set(&prev->drain_work, h3_drain_check, &prev->engine->task,
++                     NULL, NULL);
++        nxt_event_engine_post(prev->engine, &prev->drain_work);
++    }
++
++    pthread_mutex_unlock(&h3_lock);
++
++    nxt_log(task, NXT_LOG_NOTICE, "h3lab: worker %d is gone", h3lab.worker);
++
++    h3_self = NULL;
++
++    nxt_router_h3lab_drained(task);
 +}
 +
 +
@@ -595,6 +799,8 @@ index 0000000..b8e3a9d
 +
 +            p += item.size;
 +        }
++
++        h3_parcels_post();
 +
 +        lab_backend.flush(h3lab.srv);
 +
@@ -662,7 +868,7 @@ index 0000000..b8e3a9d
 +{
 +    h3lab.flush_queued = 0;
 +
-+    if (h3lab.stopped) {
++    if (h3_self == NULL || h3lab.stopped) {
 +        return;
 +    }
 +
@@ -675,7 +881,7 @@ index 0000000..b8e3a9d
 +static void
 +h3_engine_read(nxt_task_t *task, void *obj, void *data)
 +{
-+    if (h3lab.stopped) {
++    if (h3_self == NULL || h3lab.stopped) {
 +        return;
 +    }
 +
@@ -693,6 +899,10 @@ index 0000000..b8e3a9d
 +static void
 +h3_engine_read_more(nxt_task_t *task, void *obj, void *data)
 +{
++    if (h3_self == NULL) {
++        return;
++    }
++
 +    h3lab.more_queued = 0;
 +
 +    h3_engine_read(task, obj, data);
@@ -746,7 +956,7 @@ index 0000000..b8e3a9d
 +static void
 +h3_engine_write(nxt_task_t *task, void *obj, void *data)
 +{
-+    if (h3lab.stopped) {
++    if (h3_self == NULL || h3lab.stopped) {
 +        return;
 +    }
 +
@@ -788,7 +998,7 @@ index 0000000..b8e3a9d
 +static void
 +h3_engine_timer(nxt_task_t *task, void *obj, void *data)
 +{
-+    if (h3lab.stopped) {
++    if (h3_self == NULL || h3lab.stopped) {
 +        return;
 +    }
 +
@@ -839,6 +1049,10 @@ index 0000000..b8e3a9d
 +    }
 +
 +    h3_timer_set(engine);
++
++    if (h3lab.draining) {
++        h3_drain_check(task, NULL, NULL);
++    }
 +}
 +
 +
@@ -1177,13 +1391,13 @@ index 0000000..b8e3a9d
 +    n = h->answered ? h->answered * 1e3 : 1;
 +
 +    fprintf(stderr, "{\"tag\":\"%s-host\",\"worker\":%d,\"foreign\":%lu,"
-+            "\"fwd_in\":%lu,\"fwd_posts\":%lu,\"mode\":\"%s\",\"bias\":%d,"
++            "\"fwd_in\":%lu,\"fwd_posts\":%lu,\"handed\":%lu,\"mode\":\"%s\",\"bias\":%d,"
 +            "\"yield\":\"%s\",\"answered\":%lu,\"inflight\":%lu,"
 +            "\"hop_in_avg_us\":%.1f,\"hop_out_avg_us\":%.1f,"
 +            "\"hop_max_us\":%.1f,\"wakes\":%lu,\"more\":%lu,"
 +            "\"timer_early\":%lu,\"timer_direct\":%lu,"
 +            "\"h3_thread_cpu\":%.3f,\"engine_thread_cpu\":%.3f}\n",
-+            tag, h->worker, h->foreign, h->fwd_in, h->fwd_posts,
++            tag, h->worker, h->foreign, h->fwd_in, h->fwd_posts, h->handed,
 +            h3_modes[h->mode], h->bias, h->yield_poll ? "poll" : "queue",
 +            h->answered, h->inflight, h->hop_in / n, h->hop_out / n,
 +            h->hop_max / 1e3, h->wakes, h->more, h->early, h->direct,
@@ -1208,7 +1422,7 @@ index 0000000..b8e3a9d
 +    int  i;
 +
 +    for (i = 0; i < (int) h3_nworkers; i++) {
-+        h3_self = &h3_workers[i];
++        h3_self = h3_workers[i];
 +
 +        if (h3lab.srv != NULL) {
 +            h3_worker_exit();
@@ -1292,10 +1506,10 @@ index 0000000..b8e3a9d
 +}
 diff --git a/src/nxt_h3lab.h b/src/nxt_h3lab.h
 new file mode 100644
-index 0000000..e117174
+index 0000000..d5f075f
 --- /dev/null
 +++ b/src/nxt_h3lab.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,21 @@
 +
 +/*
 + * HTTP/3 lab, not for production.
@@ -1307,9 +1521,18 @@ index 0000000..e117174
 +/* Called on the main thread of the router after a configuration is applied. */
 +void nxt_h3lab_start(nxt_event_engine_t *engine);
 +
++/* Called on an engine that a configuration removes. */
++void nxt_h3lab_quit(nxt_task_t *task);
++
++/* The thread of the engine must stay; nxt_router_h3lab_drained() comes later. */
++nxt_bool_t nxt_h3lab_busy(void);
++
++/* In nxt_router.c. */
++void nxt_router_h3lab_drained(nxt_task_t *task);
++
 +#endif /* _NXT_H3LAB_H_INCLUDED_ */
 diff --git a/src/nxt_router.c b/src/nxt_router.c
-index 0a4f182..b58ac73 100644
+index 0a4f182..2d3cef6 100644
 --- a/src/nxt_router.c
 +++ b/src/nxt_router.c
 @@ -25,6 +25,9 @@
@@ -1345,3 +1568,47 @@ index 0a4f182..b58ac73 100644
  }
  
  
+@@ -6271,6 +6290,10 @@ nxt_router_worker_thread_quit(nxt_task_t *task, void *obj, void *data)
+ 
+     engine->shutdown = 1;
+ 
++#if (NXT_H3LAB)
++    nxt_h3lab_quit(&engine->task);
++#endif
++
+     /*
+      * Give the reference nxt_router_engine_quit() took back.  The task this
+      * handler was called with is allocated from the same pool as the job, so
+@@ -6285,9 +6308,32 @@ nxt_router_worker_thread_quit(nxt_task_t *task, void *obj, void *data)
+ }
+ 
+ 
++#if (NXT_H3LAB)
++
++void
++nxt_router_h3lab_drained(nxt_task_t *task)
++{
++    nxt_event_engine_t  *engine;
++
++    engine = task->thread->engine;
++
++    if (engine->shutdown && nxt_queue_is_empty(&engine->joints)) {
++        nxt_router_worker_thread_exit(&engine->task);
++    }
++}
++
++#endif
++
++
+ static void
+ nxt_router_worker_thread_exit(nxt_task_t *task)
+ {
++#if (NXT_H3LAB)
++    if (nxt_h3lab_busy()) {
++        return;
++    }
++#endif
++
+     /*
+      * Free per-thread caches whose storage lives in this thread and can only
+      * be released while running on it, then leave the thread.  The pool

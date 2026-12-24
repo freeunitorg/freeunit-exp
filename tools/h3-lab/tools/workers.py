@@ -3,6 +3,10 @@
 
   rebind  clients behind a relay that changes their address each second
   grow    listen_threads goes from 1 to 2 while clients work
+  shrink  listen_threads goes from 2 to 1 while clients work and new ones come
+  again   ... and back to 2 while the old engine still has connections
+  detour  every datagram takes the detour, at three rates of 1 MB files
+  h1      latency of one HTTP/1.1 client beside HTTP/3 on 1 and 2 engines
   load    full load on 1 and 2 engines; appends to results/workers_SET.jsonl
 
 CPU plan (4 cores): router engines on 0 and 1, clients on 2,3; the relay of
@@ -23,10 +27,10 @@ WAYS = {
 
 
 class Workers(Unit):
-    def __init__(self, threads, steer='hash', forward=0, workers=2):
+    def __init__(self, threads, steer='hash', forward=0, workers=2, env=()):
         os.environ['THREADS'] = str(threads)
         super().__init__(PAIR, 'engine', [E0, 'NXT_H3LAB_WORKERS=%d' % workers,
-                         'NXT_H3LAB_STEER=' + steer, 'NXT_H3LAB_FORWARD=%d' % forward])
+                         'NXT_H3LAB_STEER=' + steer, 'NXT_H3LAB_FORWARD=%d' % forward] + list(env))
 
     def stop(self):
         """One record for each worker."""
@@ -85,6 +89,96 @@ def grow(reps):
             print('   ', r, flush=True)
 
 
+def threads_of(s):
+    return len(os.listdir('/proc/%d/task' % s.pid))
+
+
+def shrink(reps, way=('2', '1')):
+    """Old clients work for 5 s.  listen_threads changes at 1.5 s; from then on
+    one new client comes every 50 ms, does 5 requests and leaves."""
+    name = 'workers_shrink' if len(way) == 2 else 'workers_again'
+    for rep in range(reps):
+        for drain in ('close', 'wait'):
+            s = Workers(2, 'bpf', 0, 4, ['NXT_H3LAB_DRAIN=' + drain])
+            before = threads_of(s)
+            old = {}
+            t = threading.Thread(target=lambda: old.update(paced(s.port, 64, 50, 5, '2')))
+            t.start()
+            time.sleep(1.5)
+            for n in way[1:]:
+                subprocess.run(['./run-unit.sh', 'reconf', s.name, n], env=s.env)
+                time.sleep(0.5)
+            during = threads_of(s)
+            new = []
+            while t.is_alive() and len(new) < 40:
+                t0 = time.monotonic()
+                r = subprocess.run(['taskset', '-c', '3', 'timeout', '5', 'bin/h2load', '--h3', '-n', '5', '-c', '1',
+                                    'https://127.0.0.1:%d/1000' % s.port], capture_output=True, text=True).stdout
+                new.append((' 5 succeeded' in r, time.monotonic() - t0))
+                time.sleep(0.05)
+            t.join()
+            time.sleep(0.5)
+            after = threads_of(s)
+            st = s.stop()
+            log = [x.split('h3lab: ')[1] for x in open('run/%s/unit.log' % s.name) if 'h3lab: worker' in x]
+            r = {'old_share': old['share'], 'new_ok': sum(o for o, _ in new), 'new': len(new),
+                 'new_max_s': round(max(d for _, d in new), 3), 'threads': [before, during, after],
+                 'foreign': total(st, 'foreign'), 'handed': total(st, 'handed'), 'log': [x.strip() for x in log]}
+            rec(name, v=drain, rep=rep, r=r, stats=st)
+            print('   ', r, flush=True)
+
+
+def again(reps):
+    shrink(reps, ('2', '1', '2'))
+
+
+def detour(reps):
+    for rep in range(reps):
+        for v, steer, fwd in (('2, bpf', 'bpf', 0), ('2, all forwarded', 'wrong', 1)):
+            s = Workers(2, steer, fwd)
+            warm(s)
+            for size, rps in (('300/s', 20), ('600/s', 38), ('full', 0)):
+                a = ['-c', '16', '-m', '2'] + (['--rps', str(rps)] if rps else [])
+                rec('workers_detour', v=v, rep=rep, size=size, r=bench(s, '1000000', a, dur='3'))
+            s.stop()
+
+
+def h1(reps, only=None):
+    # The raw percentiles count: the probe asks each 2 ms, so when an answer takes
+    # longer, the others are late because of the queue in the probe.
+    short = ['NXT_H3LAB_YIELD=poll', 'NXT_H3LAB_BUDGET=1']
+    loads = {'none': None, '1M full': ['-c', '16', '-m', '1', '1000000'], '100B 60k/s': ['-c', '64', '-m', '4', '--rps', '940', '100'],
+             '100B full': ['-c', '64', '-m', '4', '100']}
+    for rep in range(reps):
+        for v, a in (('1 engine', (1, 'hash', 0, 1)), ('1 engine, short turns', (1, 'hash', 0, 1, short)),
+                     ('2 engines', (2, 'bpf', 0)), ('2 engines, short turns', (2, 'bpf', 0, 2, short)), ('1 engine, own HTTP/3 thread', None)):
+            if only and v != only:
+                continue
+            if a:
+                s = Workers(*a)
+            else:
+                os.environ['THREADS'] = '1'
+                s = Unit(PAIR, 'thread', [E0, 'NXT_H3LAB_CPU=1'])
+            warm(s)
+            for name, l in loads.items():
+                c = None
+                if l:
+                    c = subprocess.Popen(['taskset', '-c', '2,3', 'bin/h2load', '--h3', '-D', '3', '--warm-up-time', '1',
+                                          '-t', '2'] + l[:-1] + ['https://127.0.0.1:%d/%s' % (s.port, l[-1])],
+                                         stdout=subprocess.PIPE, text=True)
+                    time.sleep(1.3)
+                p = subprocess.run(['taskset', '-c', '3', 'bin/h1probe', '-i', '2', '-t', '2', '127.0.0.1', str(s.base),
+                                    '/100'], capture_output=True, text=True).stdout.splitlines()[0]
+                rate = None
+                if c:
+                    m = re.search(r'([\d.]+) req/s', c.communicate()[0])
+                    rate = m and float(m.group(1))
+                p = json.loads(p)
+                rec('workers_h1', v=v, size=name, rep=rep, h3_req_s=rate, probe=p)
+                print('    ', rate, p.get('raw_p50'), p.get('raw_p99'), flush=True)
+            s.stop()
+
+
 def load(reps):
     cases = {'1 engine': (1, 'hash', 0, 1), '2, hash': (2, 'hash', 0), '2, bpf': (2, 'bpf', 0),
              '2, all forwarded': (2, 'wrong', 1)}
@@ -101,4 +195,4 @@ def load(reps):
 
 
 if __name__ == '__main__':
-    {'rebind': rebind, 'grow': grow, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    {'rebind': rebind, 'grow': grow, 'shrink': shrink, 'again': again, 'detour': detour, 'h1': h1, 'load': load}[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 1, *sys.argv[3:])

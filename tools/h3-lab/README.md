@@ -21,6 +21,8 @@ feature, and nothing here goes into a release.
    the connection ID names the thread and a small BPF program reads it. With the
    hash of the kernel alone, connections hang when a client's address changes, and
    also when `listen_threads` grows. Two threads give about twice the requests.
+   When `listen_threads` goes down, the leaving engine can finish its connections
+   and hand new clients over, so nothing is lost.
 5. The engine needs three things: a timer without bias, a clock finer than
    `CLOCK_MONOTONIC_COARSE`, and a limit on work per event (see
    "Where the engine did not fit").
@@ -107,8 +109,9 @@ Latency of one HTTP/1.1 client, microseconds, median of 3 runs:
 | 100 B, full load | 584 | 1513 | 97 | 531 |
 
 This is the one real gain of a separate thread: a busy HTTP/3 core adds 0.1 to
-0.5 ms to the median of its HTTP/1 neighbours on the engine. More router threads
-could give a similar relief without the hop, but that was not measured.
+0.5 ms to the median of its HTTP/1 neighbours on the engine. This table has only 4 to
+8 HTTP/3 clients. With 16 to 64 the delay is 2 to 3 ms; see
+"HTTP/1 beside many HTTP/3 clients" for that and for what helps.
 
 ## Several router threads (ngtcp2, OpenSSL 3.5, inside `unitd`)
 
@@ -153,16 +156,72 @@ table above, because the clients are more and send fewer requests at once.
 - The last row sends every datagram to the wrong engine on purpose
   (`NXT_H3LAB_STEER=wrong`), so it is the worst case: two engines do the work of
   one. As a safety net for a few datagrams, forwarding is fine; as the way to route,
-  it is not. With 1 MB files it also had a p99 of 0.2 to 0.4 s; the reason was not
-  looked for.
+  it is not. With 1 MB files at full load it also had a p99 of 0.2 to 0.4 s. One engine
+  was busy and got the acknowledgements of the other one, whose connections then
+  measured a round trip of 11 ms instead of 0.2 to 0.5 ms (one run, no loss). At 320
+  and 610 files per second p99 was 21 to 22 ms, against 13 to 15 ms with BPF (one run).
 - The number in the ID must be the engine itself, not a value modulo the number of
   engines. Otherwise adding an engine moves the old connections.
-- **Not solved: fewer `listen_threads`.** The patch ignores it. A leaving engine must
-  keep its socket until its connections end, while new clients go to the others.
-  The kernel also moves the last socket into the place of a closed one, so only the
-  last engine may leave, or the numbers change.
 - The number of the engine is readable in the ID. It says little with a few engines,
   but a release should encrypt it (the QUIC-LB draft describes how).
+
+### Fewer `listen_threads`
+
+`NXT_H3LAB_DRAIN=wait`: the leaving engine keeps its thread and its socket until its
+connections end. The kernel still gives it new clients. It hands their first packets to
+another engine, which answers with an ID of its own, so the next packets go there
+directly. No change of the BPF program is needed. `close` ends the connections at once.
+
+64 old clients work for 5 seconds, the change comes after 1.5 seconds, then new
+clients come one after another. Medians of 3 runs:
+
+| | old clients answered | new clients served | the thread is gone |
+|---|---|---|---|
+| 2 to 1, close | 60 % | all | at once |
+| 2 to 1, wait | 100 % | all, 16 datagrams handed over | after the last old client |
+| 2 to 1 to 2, close | 66 % | all | at once |
+| 2 to 1 to 2, wait | 100 % | all, 7 datagrams handed over | not before the engine after it |
+
+`h2load` does not open a new connection when the server closes one, so "close" looks worse
+than with a browser. AddressSanitizer found nothing in these runs, nor in a series of
+3, 1, 3, 2, 1, 4 and 1 threads.
+
+What is left:
+
+- The kernel moves the last socket into the place of a closed one, so engines can leave
+  only from the end. In the last row the old thread stays, idle, until the newer one
+  goes. An eBPF program with a socket map has fixed places and would not need this;
+  it was not tried.
+- A client that never leaves keeps the thread. The server should send GOAWAY and set a
+  time limit; the lab does neither.
+- A handshake that is under way while the number of sockets changes can land on another
+  engine and start again.
+
+### HTTP/1 beside many HTTP/3 clients
+
+Latency of one HTTP/1.1 client, microseconds, p50 / p99, while 16 HTTP/3 clients get 1 MB
+files or 64 get 100 bytes. The last column has the HTTP/3 requests per second of the
+full runs. Medians of 3 runs; the last three variants use two cores.
+
+| | no HTTP/3 | 1 MB, full load | 100 B, 60k/s | 100 B, full load | HTTP/3 1 MB / 100 B |
+|---|---|---|---|---|---|
+| 1 engine | 176 / 290 | 2248 / 7763 | 610 / 6570 | 3077 / 7365 | 876 / 119k |
+| 1 engine, short turns | 181 / 311 | 1113 / 2611 | 337 / 1129 | 697 / 1806 | 1052 / 104k |
+| 1 engine and an own HTTP/3 thread | 175 / 325 | 123 / 512 | 95 / 784 | 98 / 1155 | 1014 / 74k |
+| 2 engines | 182 / 353 | 703 / 1660 | 174 / 1567 | 642 / 2597 | 2139 / 301k |
+| 2 engines, short turns | 173 / 322 | 473 / 1390 | 185 / 1462 | 444 / 1133 | 2063 / 233k |
+
+- On one busy engine an HTTP/1 request waits for the work of all HTTP/3 clients, so the
+  delay grows with their number.
+- "Short turns" is one `recvmmsg()` per event and then a poll
+  (`NXT_H3LAB_BUDGET=1 NXT_H3LAB_YIELD=poll`). It cuts the delay on one engine to a half
+  or less. The price for 100 B may be about 10 %; the ranges of the runs just do not
+  overlap.
+- **With the same two cores, two engines give 2 to 4 times the HTTP/3 requests of a
+  separate thread, and the separate thread gives HTTP/1 the lower latency.** At a load
+  that is not full (60k/s), the medians are 0.17 and 0.10 ms.
+- The probe asks every 2 ms. These are the times from the real send ("raw" in the
+  records), because a slower answer makes a queue in the probe itself.
 
 ## Where the engine did not fit
 
@@ -177,7 +236,8 @@ File and line are of FreeUnit `f4c3d9d`.
 3. `nxt_timer_add()` counts from the time of the last poll, so the timeout must be
    corrected for the work done since.
 4. The engine polls only when its queues are empty. A handler that queues itself
-   again keeps other events waiting, so the UDP handler needs a budget.
+   again keeps other events waiting, so the UDP handler needs a budget. A small one: see
+   "short turns" above.
 5. `nxt_event_engine_post()` writes to an eventfd for each request. This is a
    large part of the price of the separate thread.
 
@@ -196,8 +256,8 @@ File and line are of FreeUnit `f4c3d9d`.
 
 ## Not measured
 
-Real network cards, more than two router threads, fewer router threads while
-connections are open, 0-RTT, request bodies, real applications behind HTTP/3, browsers, ARM.
+Real network cards, more than two busy router threads, GOAWAY, 0-RTT, request bodies,
+real applications behind HTTP/3, browsers, ARM.
 
 ## Run it
 
@@ -212,7 +272,7 @@ sh lab/build-ngtcp2.sh; sh lab/build-ossl.sh; sh wasm/build.sh
 python3 tools/measure.py backends ngtcp2-ossl35,ossl41,rust 3
 python3 tools/measure.py hosts ngtcp2-ossl35 3
 python3 tools/measure.py neighbours 0
-python3 tools/workers.py rebind 3             # also: grow, load
+python3 tools/workers.py rebind 3             # also: grow, shrink, again, load, detour, h1
 python3 tools/report.py                      # the tables of this page
 ```
 

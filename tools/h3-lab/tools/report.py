@@ -82,6 +82,29 @@ for name, title in (('workers_rebind', 'client addresses change each second'),
             cells.setdefault((d['v'], key), []).append(v)
     table('Router threads: ' + title, cells, 0)
 
+for name, title in (('workers_shrink', 'listen_threads goes from 2 to 1'),
+                    ('workers_again', 'listen_threads goes from 2 to 1 to 2')):
+    cells = collections.OrderedDict()
+    for d in rows(name):
+        for key, v in (('old clients: answered, %', 100 * d['r']['old_share']),
+                       ('new clients: served, %', 100 * d['r']['new_ok'] / d['r']['new']),
+                       ('datagrams handed over', d['r']['handed'])):
+            cells.setdefault((d['v'], key), []).append(v)
+    table('Router threads: ' + title, cells, 0)
+
+bench('workers_detour', 'Router threads, 1 MB files: latency p99, ms', lambda r: r['lat_us']['p99'] / 1000)
+
+for q in ('p50', 'p99'):
+    cells = collections.OrderedDict()
+    for d in rows('workers_h1'):
+        cells.setdefault((d['v'], d['size']), []).append(d['probe']['raw_' + q])
+    table('HTTP/1.1 neighbour, many HTTP/3 clients: latency %s, us' % q, cells, 0)
+cells = collections.OrderedDict()
+for d in rows('workers_h1'):
+    if d['h3_req_s']:
+        cells.setdefault((d['v'], d['size']), []).append(d['h3_req_s'])
+table('The same runs: HTTP/3 requests per second', cells, 0)
+
 cells = collections.OrderedDict()
 for d in rows('memory'):
     for line in d['out'].splitlines():

@@ -53,8 +53,9 @@ typedef struct {
     /* Several threads with a socket each on one port (SO_REUSEPORT).  With
        workers > 1 the first byte of each connection ID is the worker. */
     int         worker, workers;
-    /* A datagram of a connection of another worker; the memory is valid only
-       during the call.  from is a struct sockaddr_in. */
+    /* A datagram of a connection of another worker, or with worker -1 the
+       first one of a new connection that a draining backend does not take; the
+       memory is valid only during the call.  from is a struct sockaddr_in. */
     void        (*on_foreign)(void *arg, int worker, const uint8_t *p,
                     size_t len, const void *from);
 } lab_conf_t;
@@ -86,6 +87,9 @@ typedef struct {
        if the backend has no workers. */
     void        (*inject)(lab_srv_t *srv, const uint8_t *p, size_t len,
                     const void *from);
+
+    /* No new connections from now on; the present ones go on. */
+    void        (*drain)(lab_srv_t *srv);
 
     lab_stats_t *(*stats)(lab_srv_t *srv);
     void        (*destroy)(lab_srv_t *srv);
