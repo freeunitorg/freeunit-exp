@@ -1,4 +1,4 @@
-# bench.py WORK OUT ROUNDS SECS CONNS BUILT, started by run.sh
+# bench.py WORK OUT ROUNDS SECS CONNS BUILT SET, started by run.sh
 #
 # Every round starts each build anew, in turning order.  "before2" is the same
 # program as "before", and "after2" as "after": the difference is the noise.
@@ -20,23 +20,55 @@ import time
 
 WORK, OUT = sys.argv[1:3]
 ROUNDS, SECS, CONNS = map(int, sys.argv[3:6])
-BUILT = sys.argv[6]
+BUILT, SET = sys.argv[6:8]
 
-BUILDS = {
-    'before': 'before',
-    'before2': 'before',
-    'after': 'after',
-    'after2': 'after',
-}
 SIZES = {'empty': None, 'small': 612, 'big': 100000}
-H1_BUILDS = ('before', 'before2', 'after')
-H2_BUILDS = ('after', 'after2')
 PROTOS = {
     'h1': ('http', ['--h1']),
     'tls-h1': ('https', ['--h1']),
     'h2-16': ('https', ['-m16']),
     'h2-1': ('https', ['-m1']),
 }
+
+# BUILDS: the name in the report, the directory of the build, and whether its
+# listener has "http2".  PLAN: which of them each protocol and size measures.
+
+if SET == 'main':
+    BUILDS = {
+        'before': ('before', False),
+        'before2': ('before', False),
+        'after': ('after', True),
+        'after2': ('after', True),
+    }
+    PLAN = {
+        (proto, size): (
+            ('after', 'after2')
+            if proto.startswith('h2')
+            else ('before', 'before2', 'after')
+        )
+        for proto in PROTOS
+        for size in SIZES
+    }
+
+else:
+    BUILDS = {
+        'before': ('before', False),
+        'before2': ('before', False),
+        'before-turned': ('before-turned', False),
+        'after-without-h2': ('after-without-h2', False),
+        'after-off': ('after', False),
+        'after': ('after', True),
+        'after-turned': ('after-turned', True),
+        'old': ('old', True),
+    }
+    TLS_H1 = tuple(name for name in BUILDS if name != 'old')
+    PLAN = {
+        ('tls-h1', 'empty'): TLS_H1,
+        ('tls-h1', 'small'): TLS_H1,
+        ('tls-h1', 'big'): ('after',),
+        ('h2-16', 'big'): ('old', 'after'),
+        ('h2-1', 'big'): ('old', 'after'),
+    }
 
 
 # CPUs: the server gets CPU 0, the load gets CPUs of other cores.
@@ -185,7 +217,7 @@ def free_port():
 
 
 class Unit:
-    def __init__(self, build, cpus):
+    def __init__(self, build, http2, cpus):
         self.dir = f'{WORK}/state'
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(f'{self.dir}/state')
@@ -224,7 +256,7 @@ class Unit:
             self.put('/certificates/bench', f.read())
 
         tls = {'certificate': 'bench'}
-        if build == 'after':
+        if http2:
             tls['http2'] = True
 
         self.put(
@@ -357,7 +389,9 @@ def delta(new, old, key):
 
 def report(data, info):
     lines = [
-        '# HTTP/1 before and after the split, and HTTP/2',
+        '# HTTP/1 before and after the split, and HTTP/2'
+        if SET == 'main'
+        else '# HTTP/1 over TLS: the split or the place of the code?',
         '',
         *(f'- {k}: {v}' for k, v in info.items()),
         '',
@@ -382,7 +416,11 @@ def report(data, info):
                 f'| {med(rows, "busy"):.0f} |'
             )
 
-    lines += [
+    return '\n'.join(lines) + '\n'
+
+
+def report_h1(data):
+    lines = [
         '',
         'HTTP/1, differences inside the rounds: median (lowest..highest).',
         'The noise is "before2" against "before", the same program.',
@@ -430,6 +468,39 @@ def report_h2(data):
     return '\n'.join(lines) + '\n'
 
 
+def report_tls(data):
+    lines = [
+        '',
+        'Differences inside the rounds: median (lowest..highest).  "before2"',
+        'is the same program as "before", and a "turned" build is the same',
+        'code linked in the opposite order.',
+        '',
+        '| protocol | response | build | against | value | difference |',
+        '|---|---|---|---|---|---|',
+    ]
+
+    pairs = [
+        ('tls-h1', size, name, 'tls-h1', 'before')
+        for size in ('empty', 'small')
+        for name in PLAN['tls-h1', size]
+        if name != 'before'
+    ]
+    for proto in 'h2-16', 'h2-1':
+        pairs.append((proto, 'big', 'after', proto, 'old'))
+        pairs.append((proto, 'big', 'after', 'tls-h1', 'after'))
+
+    for proto, size, name, base_proto, base in pairs:
+        new, old = data[proto, size][name], data[base_proto, size][base]
+        for key in KEYS:
+            if key in old[0]:
+                lines.append(
+                    f'| {proto} | {size} | {name} | {base_proto} {base} '
+                    f'| {key} | {delta(new, old, key)} |'
+                )
+
+    return '\n'.join(lines) + '\n'
+
+
 def main():
     server_cpus, load_cpus = cpu_sets()
 
@@ -455,13 +526,10 @@ def main():
         turn = number % len(names)
 
         for name in names[turn:] + names[:turn]:
-            unit = Unit(BUILDS[name], server_cpus)
+            unit = Unit(*BUILDS[name], server_cpus)
             try:
-                for proto in PROTOS:
-                    h2 = proto.startswith('h2')
-                    if name not in (H2_BUILDS if h2 else H1_BUILDS):
-                        continue
-                    for size in SIZES:
+                for (proto, size), wanted in PLAN.items():
+                    if name in wanted:
                         row = measure(unit, proto, size, load_cpus)
                         builds = data.setdefault((proto, size), {})
                         builds.setdefault(name, []).append(row)
@@ -471,7 +539,7 @@ def main():
         print(f'round {number + 1} of {ROUNDS} done', flush=True)
 
         # Written after every round, so a stopped run leaves its numbers.
-        first = next(iter(data.values()))['before'][0]
+        first = data['tls-h1', 'empty']['before'][0]
         info = {
             'built': BUILT,
             'machine': f'{platform.machine()}, kernel {platform.release()}',
@@ -481,17 +549,19 @@ def main():
             'hardware counters': first['scope'],
         }
 
-        # The same order as in PROTOS, whichever build was first.
+        # The same order as in PLAN, whichever build was first.
         data = {
-            (p, s): {
-                n: data[p, s][n] for n in BUILDS if n in data[p, s]
-            }
-            for p in PROTOS
-            for s in SIZES
+            key: {name: data[key][name] for name in wanted}
+            for key, wanted in PLAN.items()
         }
 
+        if SET == 'main':
+            text = report_h1(data) + report_h2(data)
+        else:
+            text = report_tls(data)
+
         with open(f'{OUT}/report.md', 'w', encoding='utf-8') as f:
-            f.write(report(data, info) + report_h2(data))
+            f.write(report(data, info) + text)
 
         with open(f'{OUT}/rows.json', 'w', encoding='utf-8') as f:
             rows = {f'{p} {s}': builds for (p, s), builds in data.items()}

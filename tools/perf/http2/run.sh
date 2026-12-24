@@ -4,6 +4,8 @@
 #
 #   run.sh check    say what is missing; changes nothing
 #   run.sh          check, build, measure, clean up
+#   run.sh tls      the same for one question: is HTTP/1 over TLS slower
+#                   because of the split, or because the code lies elsewhere?
 #   run.sh clean    only clean up, for example after a power cut
 #
 # Everything lives in $WORK (default: work/ beside this file), and the clean-up
@@ -25,6 +27,9 @@ GIT_URL=${GIT_URL:-https://github.com/freeunitorg/freeunit}
 # "Before" is the commit of master under the branches; "after" is PR 1200.
 BEFORE=93afde8f3c8c1d4a7081090af5fc6bdde0ff6f6a
 AFTER=569dfa92675499a303d084fb0879c330e8bc3724
+
+# The next commit of PR 1200, one TLS record per DATA frame, for "run.sh tls".
+AFTER_TLS=68193ffaaf218aed79c123c782f4297e59078607
 
 LOCK=${LOCK:-/tmp/fu-bench.lock}
 SYS=${SYS:-/sys/devices/system/cpu}
@@ -248,7 +253,8 @@ build() {
     git -C "$WORK/$name" fetch -q --depth 1 "$GIT_URL" "$commit"
     git -C "$WORK/$name" checkout -q FETCH_HEAD
 
-    if [ "$name" = after ]; then
+    if grep -q NXT_H2P_MAX_REQUESTS "$WORK/$name/src/nxt_h2proto.h" 2> /dev/null
+    then
         # The server closes a connection after so many requests, and h2load
         # does not open a new one.  Nothing else reads this limit.
         sed -i 's/^\(#define NXT_H2P_MAX_REQUESTS  *\).*/\11000000000/' \
@@ -269,6 +275,43 @@ build() {
 }
 
 
+# The same objects in the opposite order: "ld" takes them from the archive in
+# its order, so every function of the server gets another address.
+
+turned() {
+    say "linking $1 in the opposite order as $1-turned"
+    cp -a "$WORK/$1" "$WORK/$1-turned"
+
+    (
+        cd "$WORK/$1-turned"
+        lib=$PWD/build/lib/libnxt.a
+        nm -n build/sbin/unitd > ../order1
+        ar t "$lib" | sed '1!G;h;$!d' > ../objects
+        mkdir ../ar
+        cd ../ar
+        ar x "$lib"
+        rm "$lib"
+        # shellcheck disable=SC2046
+        ar rcs "$lib" $(cat ../objects)
+        cd "$WORK/$1-turned"
+        make
+        nm -n build/sbin/unitd > ../order2
+        rm -r ../ar
+
+        if cmp -s ../order1 ../order2; then
+            echo "the order did not change"
+            exit 1
+        fi
+    ) > "$WORK/$1-turned.log" 2>&1 || {
+        tail -n 30 "$WORK/$1-turned.log"
+        say "linking $1-turned failed"
+        exit 1
+    }
+}
+
+
+SET=main
+
 case "${1:-run}" in
     check)
         check
@@ -280,8 +323,11 @@ case "${1:-run}" in
         ;;
     run)
         ;;
+    tls)
+        SET=tls
+        ;;
     *)
-        sed -n '3,20p' "$0"
+        sed -n '3,22p' "$0"
         exit 2
         ;;
 esac
@@ -303,16 +349,28 @@ mkdir -p "$WORK"
 : > "$MARK"
 
 build before "$BEFORE"
-build after "$AFTER" --h2
 
-OUT=$KIT/results-$(uname -m)-$(date -u +%Y%m%dT%H%MZ)
+if [ "$SET" = main ]; then
+    build after "$AFTER" --h2
+    BUILT="before $BEFORE, after $AFTER (--h2, NXT_H2P_MAX_REQUESTS raised)"
+else
+    build after "$AFTER_TLS" --h2
+    build after-without-h2 "$AFTER_TLS"
+    build old "$AFTER" --h2
+    turned before
+    turned after
+    BUILT="before $BEFORE, after $AFTER_TLS, old $AFTER (after and old: --h2,"
+    BUILT="$BUILT NXT_H2P_MAX_REQUESTS raised)"
+fi
+
+OUT=$KIT/results-$SET-$(uname -m)-$(date -u +%Y%m%dT%H%MZ)
 mkdir "$OUT"
 
 freq_fix
 
 python3 -I "$KIT/bench.py" "$WORK" "$OUT" \
     "${ROUNDS:-8}" "${SECS:-5}" "${CONNS:-16}" \
-    "before $BEFORE, after $AFTER (--h2, NXT_H2P_MAX_REQUESTS raised)" &
+    "$BUILT" "$SET" &
 BENCH_PID=$!
 wait "$BENCH_PID"
 BENCH_PID=
