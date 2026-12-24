@@ -203,7 +203,7 @@ filter. The test with changing client addresses, medians of 3 runs:
 The log of the router says it, once at the start and once for each engine:
 
 ```
-[warn] h3lab: no steering by connection ID (1: Operation not permitted), datagrams are passed on between the router threads
+[warn] h3lab: no steering by connection ID (1: Operation not permitted), datagrams of other router threads are passed on
 [warn] h3lab: worker 0 got a datagram of worker 1, it is passed on
 ```
 
@@ -326,7 +326,8 @@ What the join needed:
 40 MB with and without a length, answers of 0 to 30 MB, an answer in parts, HEAD, 204,
 403, 404, 413, 431, 503, files, a proxy, a wrong length, 30 answers at once, streams that
 curl resets, 20 aborted and 4 killed clients, and `listen_threads` from 2 to 1 while PHP
-answers. All pass, also with AddressSanitizer. LeakSanitizer reports only
+answers. All pass, also with AddressSanitizer
+(`results/app_check.txt`). LeakSanitizer reports only
 the PHP processes at exit, not the router. 720 aborted requests in six rounds
 left its private memory at 89 to 90 MB from the third round on.
 

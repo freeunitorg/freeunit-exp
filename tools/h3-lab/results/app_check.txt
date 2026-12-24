@@ -1,0 +1,89 @@
+# tools/app.py check
+ok    request fields
+ok    response fields
+ok    POST form
+ok    body to PHP, 0 bytes
+ok    body to PHP, 0 bytes, no length
+ok    body to PHP, 1 bytes
+ok    body to PHP, 1 bytes, no length
+ok    body to PHP, 16384 bytes
+ok    body to PHP, 16384 bytes, no length
+ok    body to PHP, 300000 bytes
+ok    body to PHP, 300000 bytes, no length
+ok    body to PHP, 5000000 bytes
+ok    body to PHP, 5000000 bytes, no length
+ok    body to PHP, 40000000 bytes
+ok    answer of PHP, 0 bytes
+ok    answer of PHP, 1 bytes
+ok    answer of PHP, 16384 bytes
+ok    answer of PHP, 16385 bytes
+ok    answer of PHP, 1000000 bytes
+ok    answer of PHP, 30000000 bytes
+ok    answer in parts
+ok    HEAD
+ok    204 from a route
+ok    403 by the client address
+ok    404
+ok    503 of PHP
+ok    file, 10 MB
+ok    a part of a file
+ok    through the proxy
+ok    a body that PHP ignores
+ok    413 for 70 MB
+ok    431 for large fields
+ok    length 5 for a body of 10 bytes: no answer of PHP
+ok    length 50 for a body of 10 bytes: no answer of PHP
+ok    30 answers in parallel
+ok    6 streams are reset, the 7th is not
+ok    works after 20 aborts
+ok    works after 4 killed clients
+      first answer after 3.0 s
+ok    a thread leaves while PHP answers
+ok    the thread is gone
+ok    no alerts and reports
+0 failed []
+
+# tools/app.py asan
+ok    request fields
+ok    response fields
+ok    POST form
+ok    body to PHP, 0 bytes
+ok    body to PHP, 0 bytes, no length
+ok    body to PHP, 1 bytes
+ok    body to PHP, 1 bytes, no length
+ok    body to PHP, 16384 bytes
+ok    body to PHP, 16384 bytes, no length
+ok    body to PHP, 300000 bytes
+ok    body to PHP, 300000 bytes, no length
+ok    body to PHP, 5000000 bytes
+ok    body to PHP, 5000000 bytes, no length
+ok    body to PHP, 40000000 bytes
+ok    answer of PHP, 0 bytes
+ok    answer of PHP, 1 bytes
+ok    answer of PHP, 16384 bytes
+ok    answer of PHP, 16385 bytes
+ok    answer of PHP, 1000000 bytes
+ok    answer of PHP, 30000000 bytes
+ok    answer in parts
+ok    HEAD
+ok    204 from a route
+ok    403 by the client address
+ok    404
+ok    503 of PHP
+ok    file, 10 MB
+ok    a part of a file
+ok    through the proxy
+ok    a body that PHP ignores
+ok    413 for 70 MB
+ok    431 for large fields
+ok    length 5 for a body of 10 bytes: no answer of PHP
+ok    length 50 for a body of 10 bytes: no answer of PHP
+ok    30 answers in parallel
+ok    6 streams are reset, the 7th is not
+ok    works after 20 aborts
+ok    works after 4 killed clients
+      first answer after 3.0 s
+ok    a thread leaves while PHP answers
+ok    the thread is gone
+ok    no alerts and reports
+0 failed []

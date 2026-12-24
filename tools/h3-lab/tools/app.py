@@ -16,7 +16,7 @@ fails = []
 
 
 def ok(name, cond, info=''):
-    print(('ok    ' if cond else 'FAIL  ') + name, '' if cond else str(info)[:300], flush=True)
+    print('ok    ' + name if cond else 'FAIL  %s %s' % (name, str(info)[:300]), flush=True)
     if not cond:
         fails.append(name)
 

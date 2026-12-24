@@ -618,10 +618,10 @@ index 00000000..12542296
 +}
 diff --git a/src/nxt_h3lab.c b/src/nxt_h3lab.c
 new file mode 100644
-index 00000000..4e1fd80d
+index 00000000..88f42ee2
 --- /dev/null
 +++ b/src/nxt_h3lab.c
-@@ -0,0 +1,1567 @@
+@@ -0,0 +1,1569 @@
 +
 +/*
 + * HTTP/3 lab, not for production.  Runs a QUIC backend (see lab.h) in the
@@ -927,8 +927,9 @@ index 00000000..4e1fd80d
 +         * decides then, and h3_foreign() passes on what goes wrong.
 +         */
 +        nxt_log(task, NXT_LOG_WARN, "h3lab: no steering by connection ID %E, "
-+                "datagrams are passed on between the router threads",
-+                nxt_errno);
++                "datagrams of other router threads are %s",
++                nxt_errno,
++                h3_env("NXT_H3LAB_FORWARD", 1) ? "passed on" : "dropped");
 +    }
 +
 +    h3_workers[n] = h;
@@ -1119,6 +1120,9 @@ index 00000000..4e1fd80d
 +    h->timer.work_queue = &engine->fast_work_queue;
 +    h->timer.handler = h3_engine_timer;
 +    h->timer.task = &engine->task;
++    /* nxt_timer_disable() reads the task also when there is no limit. */
++    h->drain_timer.task = &engine->task;
++    h->drain_timer.log = engine->task.log;
 +    h->timer.log = engine->task.log;
 +
 +    nxt_fd_event_enable_read(engine, &h->event);
@@ -1307,8 +1311,6 @@ index 00000000..4e1fd80d
 +
 +        timer->work_queue = &engine->fast_work_queue;
 +        timer->handler = h3_drain_limit;
-+        timer->task = &engine->task;
-+        timer->log = engine->task.log;
 +        timer->bias = NXT_TIMER_DEFAULT_BIAS;
 +
 +        nxt_timer_add(engine, timer, limit);
