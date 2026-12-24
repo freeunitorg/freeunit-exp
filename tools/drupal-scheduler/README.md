@@ -87,7 +87,7 @@ run on the machine, so read them as sizes, not as a benchmark.
 | `system:cron` | 130 ms | 23 ms |
 | `queue:list` | 72 ms | 9 ms |
 
-The first run after a start took 219 ms. The shell runs without OPcache, as PHP does by default. Drupal's requests to
+SQLite gives the same: 22 and 11 ms. The first run after a start took about 220 ms. The shell runs without OPcache, as PHP does by default. Drupal's requests to
 drupal.org (updates, announcements) were off.
 
 ## Tests
@@ -102,8 +102,28 @@ python3 test/run.py /usr/sbin/unitd /srv/site/web /srv/new-empty-dir www-data
 commands, the records, 300 runs for memory and leftover processes, a restart of the application and a stop
 of the server during a run, two servers on one database.
 
-Not checked: contributed modules, PostgreSQL, SQLite, thread-safe PHP, musl, jobs longer than
-a few seconds, more than one process for the jobs.
+All pass on MariaDB and on SQLite.
+
+With contributed modules, on SQLite: cron indexed 200 nodes with Search API 1.44.0, and the
+command `advancedqueue:queue:process` of Advanced Queue 1.8.0 ran, with an empty queue. Pathauto 1.16.0,
+Redirect 1.14.0 and Metatag 2.2.8 were installed too.
+
+Not checked: PostgreSQL, thread-safe PHP, musl, jobs longer than a few seconds, more than
+one process for the jobs.
+
+## SQLite and long jobs
+
+SQLite lets one process write at a time. Pages from the page cache do not notice a job. A
+page that is not in the cache yet writes to it, so it waits for a job that writes without
+a pause. Three clients, four PHP processes:
+
+| Page views, median / slowest | no job | cron again and again | a job that saves nodes without a pause |
+|---|---|---|---|
+| cached | 3.4 / 9 ms | 3.6 / 12 ms | 3.3 / 11 ms |
+| first view | 17 / 51 ms | 18 / 348 ms | 97 / 2552 ms |
+
+No request failed. For heavy jobs on SQLite use small portions, for example
+`queue:run --time-limit`, or another database.
 
 ## Known problems
 
