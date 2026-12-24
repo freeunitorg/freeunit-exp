@@ -1,0 +1,8 @@
+/
+/?user=alice
+/
+/x
+/index.php/x?a=1
+POST / a=1&b[]=2
+/?user=bob
+/

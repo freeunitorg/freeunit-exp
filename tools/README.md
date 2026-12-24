@@ -8,6 +8,7 @@ should be considered experimental.
 * [`unitc`](#unitc)
 * [`unitctl`](#unitctl)
 * [`ddev`](#ddev)
+* [`php-worker`](#php-worker)
 
 ---
 
@@ -124,5 +125,15 @@ and a CLI (`unitctl`) that exposes the functionality provided by the SDK.
 
 FreeUnit replaces nginx and php-fpm in the DDEV web container. See
 [ddev/README.md](ddev/README.md).
+
+---
+
+## php-worker
+
+### A builder of worker scripts for FreeUnit's PHP worker mode
+
+It runs Symfony, Laravel, CodeIgniter and own PHP code in worker mode, puts back
+what each request changes, and compares the result with classic mode. See
+[php-worker/README.md](php-worker/README.md).
 
 ---
