@@ -311,7 +311,8 @@ mkdir "$OUT"
 freq_fix
 
 python3 -I "$KIT/bench.py" "$WORK" "$OUT" \
-    "${ROUNDS:-8}" "${SECS:-5}" "${CONNS:-16}" &
+    "${ROUNDS:-8}" "${SECS:-5}" "${CONNS:-16}" \
+    "before $BEFORE, after $AFTER (--h2, NXT_H2P_MAX_REQUESTS raised)" &
 BENCH_PID=$!
 wait "$BENCH_PID"
 BENCH_PID=

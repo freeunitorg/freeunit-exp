@@ -1,7 +1,8 @@
-# bench.py WORK OUT ROUNDS SECS CONNS, started by run.sh
+# bench.py WORK OUT ROUNDS SECS CONNS BUILT, started by run.sh
 #
 # Every round starts each build anew, in turning order.  "before2" is the same
-# program as "before": the difference between the two is the noise.
+# program as "before", and "after2" as "after": the difference is the noise.
+# BUILT is a text for the report: the commits and the change in the build.
 
 import ctypes
 import json
@@ -19,9 +20,17 @@ import time
 
 WORK, OUT = sys.argv[1:3]
 ROUNDS, SECS, CONNS = map(int, sys.argv[3:6])
+BUILT = sys.argv[6]
 
-BUILDS = {'before': 'before', 'before2': 'before', 'after': 'after'}
+BUILDS = {
+    'before': 'before',
+    'before2': 'before',
+    'after': 'after',
+    'after2': 'after',
+}
 SIZES = {'empty': None, 'small': 612, 'big': 100000}
+H1_BUILDS = ('before', 'before2', 'after')
+H2_BUILDS = ('after', 'after2')
 PROTOS = {
     'h1': ('http', ['--h1']),
     'tls-h1': ('https', ['--h1']),
@@ -330,6 +339,9 @@ def measure(unit, proto, size, cpus):
     return row
 
 
+KEYS = ('us', 'instructions', 'cycles')
+
+
 def med(rows, key):
     return statistics.median(row[key] for row in rows)
 
@@ -382,10 +394,35 @@ def report(data, info):
     for (proto, size), builds in data.items():
         if 'before' not in builds:
             continue
-        for key in 'us', 'instructions', 'cycles':
+        for key in KEYS:
             if key in builds['before'][0]:
                 noise = delta(builds['before2'], builds['before'], key)
                 change = delta(builds['after'], builds['before'], key)
+                lines.append(
+                    f'| {proto} | {size} | {key} | {noise} | {change} |'
+                )
+
+    return '\n'.join(lines) + '\n'
+
+
+def report_h2(data):
+    lines = [
+        '',
+        'HTTP/2 against HTTP/1.1 over TLS, in the "after" build.  The noise is',
+        '"after2" against "after", the same program.',
+        '',
+        '| protocol | response | value | noise | against tls-h1 |',
+        '|---|---|---|---|---|',
+    ]
+
+    for (proto, size), builds in data.items():
+        if not proto.startswith('h2'):
+            continue
+        h1 = data['tls-h1', size]['after']
+        for key in KEYS:
+            if key in h1[0]:
+                noise = delta(builds['after2'], builds['after'], key)
+                change = delta(builds['after'], h1, key)
                 lines.append(
                     f'| {proto} | {size} | {key} | {noise} | {change} |'
                 )
@@ -421,7 +458,8 @@ def main():
             unit = Unit(BUILDS[name], server_cpus)
             try:
                 for proto in PROTOS:
-                    if proto.startswith('h2') and name != 'after':
+                    h2 = proto.startswith('h2')
+                    if name not in (H2_BUILDS if h2 else H1_BUILDS):
                         continue
                     for size in SIZES:
                         row = measure(unit, proto, size, load_cpus)
@@ -435,6 +473,7 @@ def main():
         # Written after every round, so a stopped run leaves its numbers.
         first = next(iter(data.values()))['before'][0]
         info = {
+            'built': BUILT,
             'machine': f'{platform.machine()}, kernel {platform.release()}',
             'CPUs': f'server {server_cpus}, load {load_cpus}',
             'rounds': f'{number + 1} of {ROUNDS}, {SECS} s, '
@@ -452,12 +491,11 @@ def main():
         }
 
         with open(f'{OUT}/report.md', 'w', encoding='utf-8') as f:
-            f.write(report(data, info))
+            f.write(report(data, info) + report_h2(data))
 
         with open(f'{OUT}/rows.json', 'w', encoding='utf-8') as f:
-            json.dump(
-                {f'{p} {s}': builds for (p, s), builds in data.items()}, f
-            )
+            rows = {f'{p} {s}': builds for (p, s), builds in data.items()}
+            json.dump({'info': info, 'rows': rows}, f)
 
 
 # run.sh stops us with SIGTERM; "finally" must stop unitd then, too.

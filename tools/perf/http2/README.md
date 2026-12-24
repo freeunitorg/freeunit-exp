@@ -16,7 +16,7 @@ HTTP/2 uses the nghttp2 library. Nothing here is a release.
 
 ```sh
 ./run.sh check    # what is missing; changes nothing
-./run.sh          # check, build, measure, clean up; about 25 minutes
+./run.sh          # check, build, measure, clean up; about 30 minutes
 ./run.sh clean    # only clean up, for example after a power cut
 ```
 
@@ -41,14 +41,17 @@ has it.
 
 - The server runs on one CPU, `h2load` on other cores.
 - Every round starts each build anew, in turning order. "before2" is the same
-  program as "before", so their difference is the noise. A change that is not
-  larger than the noise is not a result.
+  program as "before", and "after2" as "after" (HTTP/2 only), so their
+  difference is the noise. A change that is not larger than the noise is not a
+  result.
 - CPU time, instructions and cycles are those of the router process, divided
   by the finished requests. A machine without hardware counters reports only
   the time.
 - The limit of 1000 requests per HTTP/2 connection is raised in the "after"
   build, because `h2load` does not open a new connection. HTTP/1 does not read
   this limit.
+- `report.md` and `rows.json` name the two commits and the raised limit.
+- HTTP/2 is linked into `unitd` here. The loadable modules are not measured.
 
 ## Tested
 
