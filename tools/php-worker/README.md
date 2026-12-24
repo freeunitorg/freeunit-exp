@@ -10,7 +10,10 @@ show changed code during development. This package holds that care once, and
 [freeunit#1050](https://github.com/freeunitorg/freeunit/pull/1050), with
 `unit_reset_statics()` of
 [freeunit#1178](https://github.com/freeunitorg/freeunit/pull/1178) for old code,
-and PHP 8.2. It is not published on Packagist, and the package name may change.
+and PHP 8.2. Without
+[freeunit#1051](https://github.com/freeunitorg/freeunit/pull/1051) the last answer
+of a process that is replaced can be lost: 44 of 76,800 answers of 30 KB were a
+500, with it 0. The package is not on Packagist, and its name may change.
 
 ## Use
 
@@ -93,7 +96,8 @@ test routes change the time zone, ini settings, the locale and error handlers.
 - `check`, 36 comparisons for each framework: sessions of two visitors, a form,
   a renamed session cookie, redirects, 404, 500, static files: 0 differences.
 - Load, 3000 requests of 8 visitors, 4 processes, each replaced after 200
-  requests: no failed request, no answer for the wrong visitor.
+  requests: no failed request, no answer for the wrong visitor. The answers of
+  the frameworks were small, under 1 KB.
 - Memory of one process over 3000 requests: 4 KB of growth or less after the
   first 1000.
 - Hot reload of code and templates: 10 edits in a row, each in the next answer.

@@ -215,7 +215,7 @@ add('demo-naive', {**worker, 'script': 'naive.php',
 add('demo-full', {**worker, 'script': 'full.php',
                   'environment': {'FU_AUDIT': tmp + '/full.log'}})
 add('demo-load', {**worker, 'script': 'full.php', 'processes': 4,
-                  'environment': {'FU_REQUESTS': str(LIMIT)}})
+                  'environment': {'FU_REQUESTS': str(LIMIT // 10 or 1)}})
 add('demo-memory', {**worker, 'script': 'full.php'})
 
 apps = sys.argv[1] if len(sys.argv) > 1 else None

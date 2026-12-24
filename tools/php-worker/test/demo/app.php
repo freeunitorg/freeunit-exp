@@ -35,6 +35,8 @@ function serve(): void {
   echo json_encode([
     'session' => $_SESSION['user'] ?? NULL,
     'visits' => $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1,
+    // A big answer goes through the shared memory of the process.
+    'pad' => str_repeat('x', 30000),
   ]), "\n", json_encode([
     'user' => Cart::$user,
     'items' => count(Cart::$items),
