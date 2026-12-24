@@ -67,15 +67,34 @@ Advice for a build on Alpine/ARM: `--h2-module` and `./configure http2`, not
 `--h2`. The module was measured only with `"http2"` off. On x86-64 with glibc
 both are equally fast.
 
-Why the library matters is not proven. Huge pages are not the reason:
-`plain-library` has the same ones as `plain`. One suspect is the memory
-allocator of musl. In a cloud container (Alpine, x86-64) `strace` shows that
-the router gives small groups of memory back to the kernel and takes them again,
-0.05 to 0.38 pairs of `mmap` and `munmap` per request, also without the
-library. How often it happens depends on the state of the heap, and a library
-that is loaded at start changes that state. The container did not show the
-slowdown clearly, so this stays a guess. The kit now counts page faults, which
-these pairs cause: if the slow builds have more of them on ARM, this is it.
+Why the library matters is not proven, but the memory allocator of musl is the
+main suspect. A second run on ARM (`arm-link-faults`, 4 rounds) counted page
+faults of the router per request:
+
+| Build | faults, empty | CPU, empty | faults, 612 bytes | CPU, 612 bytes |
+|---|---|---|---|---|
+| plain | 0.118 | | 0.459 | |
+| plain2 | 0.117 | -0.8 % | 0.459 | +0.6 % |
+| h2-stubs | 0.118 | +2.1 % | 0.458 | +0.5 % |
+| h2-module | 0.117 | +2.4 % | 0.461 | +2.4 % (+1.0..+5.9) |
+| plain-library | **0.321** | **+15.3 %** | **0.576** | **+5.8 %** |
+| h2 | **0.323** | **+16.4 %** | **0.576** | **+7.2 %** |
+
+Only the two slow builds have more page faults. `strace` on Alpine x86-64 in a
+cloud container shows where such faults can come from: the router gives small
+groups of memory back to the kernel and takes them again, 0.05 to 0.38 pairs of
+`mmap` and `munmap` per request, also without the library. How often may depend
+on the state of the heap, which a library loaded at start changes.
+
+This is a correlation, not a proof. The `mmap` calls were not counted on ARM, and
+the container did not show the slowdown clearly. With 612 bytes there are fewer
+extra faults than with an empty response (0.12 against 0.20) for a similar extra
+time, so they may not be the whole cost. The module had no more faults than
+`plain`; its +2.4 % for 612 bytes was -0.2 % in the first run. Huge pages are not
+the reason: `plain-library` has the same ones as `plain`.
+
+Left for later: the same builds with another allocator. If the difference goes
+away, the allocator is the reason, and a plain build on Alpine may gain too.
 
 ### Big responses over HTTP/2
 
@@ -172,4 +191,4 @@ On x86-64 Linux in a cloud container without hardware counters: a full short
 run of all three modes, a stop in the middle, `kill -9` and then `clean`, a failed
 build, and a lock that somebody else has. The main mode ran twice on ARM and
 twice on x86-64 with hardware counters. `run.sh tls` ran once on
-both, `run.sh link` once on ARM. The page faults were added after that.
+both, `run.sh link` twice on ARM.
