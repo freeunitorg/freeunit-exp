@@ -48,7 +48,7 @@ final class JobApplication extends DrupalApplication {
    * The key-value collection "freeunit_jobs.runs" has one entry for each job: a
    * list of its last runs, the newest first. A run is an array:
    * - id: string, unique.
-   * - host: string, the host name of the server.
+   * - host: string, JOBS_HOST or the host name of the server.
    * - started: float, Unix time.
    * - timeout: int, seconds.
    * - finished: float, or NULL. A run that has none after "timeout" seconds was
@@ -60,7 +60,7 @@ final class JobApplication extends DrupalApplication {
   public function started(string $name, int $timeout): void {
     $this->run = [
       'id' => bin2hex(random_bytes(8)),
-      'host' => (string) gethostname(),
+      'host' => getenv('JOBS_HOST') ?: (string) gethostname(),
       'started' => microtime(TRUE),
       'timeout' => $timeout,
       'finished' => NULL,

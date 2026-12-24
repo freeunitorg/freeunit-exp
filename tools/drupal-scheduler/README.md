@@ -60,8 +60,13 @@ console application, `vendor/bin/dr`; without Drush the commands of core work.
   each interval of this length. Use the interval of the schedule. The server that comes first
   takes the interval; if its run fails, the next interval is the next try.
 
+The job `queue` of the example runs each minute for up to 50 seconds and may take longer to
+finish its last item. The next run is then skipped, with a warning in the log, and the one after it goes
+on. That is expected.
+
 `disable_functions` must be exactly as in the example, or the application does not
 start: in a fork these functions would answer the request in the name of the parent.
+Set `JOBS_HOST` if visitors can see the records of the runs: they hold the host name otherwise.
 Run `restart` for the application after each change of the code of the site.
 
 ## See the runs

@@ -7,7 +7,7 @@ UNITD needs "schedules" (freeunit#452) and the PHP worker mode (freeunit#1178).
 DIR is a new, empty directory for two servers with one site. Needs the module
 fu_queue_test of benchmarks-drupal for nothing but a queue name, and no network.
 """
-import http.client, json, os, signal, socket, subprocess, sys, time
+import atexit, http.client, json, os, signal, socket, subprocess, sys, time
 
 UNITD, ROOT, DIR = sys.argv[1:4]
 USER = sys.argv[4] if len(sys.argv) > 4 else None
@@ -44,6 +44,7 @@ class Server:
         self.p = subprocess.Popen(
             [UNITD, '--no-daemon', '--control', f'unix:{d}/sock', '--pid', f'{d}/pid', '--log', f'{d}/log',
              '--statedir', f'{d}/state', '--tmpdir', f'{d}/tmp'], stderr=subprocess.DEVNULL)
+        atexit.register(self.p.terminate)
         for _ in range(100):
             if os.path.exists(d + '/sock'):
                 break
@@ -117,7 +118,7 @@ one.put({
     'big': php('echo str_repeat("x", 5000000);'),
     'flush': php('echo "a"; flush(); echo "b";'),
     'memory': php('ini_set("memory_limit", "60M"); str_repeat("x", 90000000);'),
-    'runs': php('echo json_encode(Drupal::keyValue("freeunit_jobs.runs")->getAll());'),
+    'runs': php('echo json_encode(array_map("reset", Drupal::keyValue("freeunit_jobs.runs")->getAll()));'),
     'static': php('static $n = 0; $GLOBALS["x"] = ($GLOBALS["x"] ?? 0) + 1; echo "x=" . $GLOBALS["x"];'),
 })
 t = time.time()
@@ -143,8 +144,7 @@ ok('long output is cut', s == 200 and len(b) < 10000, (s, len(b)))
 s, b = one.get('/flush')
 ok('flush() does not break the answer', s == 200 and b.startswith('done') and 'ab' in b, (s, b))
 ok('still works', one.get('/cron')[0] == 200)
-runs = json.loads(one.get('/runs')[1].split('\n', 1)[1])
-last = {job: r[0] for job, r in runs.items()}
+last = json.loads(one.get('/runs')[1].split('\n', 1)[1])
 ok('runs are recorded', last['cron']['code'] == 0 and last['cron']['finished'] >= last['cron']['started']
    and last['fail']['code'] == 1 and last['memory']['code'] == 255, last)
 ok('a killed run has no end', last['hang']['finished'] is None and last['die']['finished'] is None, last)

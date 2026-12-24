@@ -17,6 +17,8 @@
  *   default. With "once_per" servers that share a database run the job once in
  *   each interval of so many seconds.
  * - DRUPAL_URI: the address of the site, for links in mails.
+ * - JOBS_HOST: a name for this server in the records of the runs. The host name
+ *   by default; set it if visitors can see the records.
  *
  * See README.md.
  */
@@ -29,7 +31,7 @@ const FU_JOB_OUTPUT_LIMIT = 8192;
 // In a fork these would write to the client in the name of the parent. PHP lets
 // a script define a function that "disable_functions" has removed. The condition
 // matters: without it PHP defines the function before the check.
-if (function_exists('flush')) {
+if (function_exists('flush') || function_exists('fastcgi_finish_request') || function_exists('unit_finish_request')) {
   error_log('jobs: "disable_functions" of the application must be "flush,fastcgi_finish_request,unit_finish_request"');
   exit(1);
 }
