@@ -1,0 +1,17 @@
+# One visitor signs in, the other one must not see it.
+/state
+/state?user=alice
+/state
+/state
+/page?name=eve
+/page
+POST /state a=1&b[]=2
+/go
+/index.php/state
+/missing
+/boom
+/state
+/
+/robots.txt
+/worker.php
+/.env

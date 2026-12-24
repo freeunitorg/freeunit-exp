@@ -1,0 +1,7 @@
+# The handler sets session.save_path once, in its constructor.
+framework:
+    session:
+        name: FU_SYMFONY
+        cookie_samesite: strict
+        handler_id: session.handler.native_file
+        save_path: '%kernel.project_dir%/var/sessions'

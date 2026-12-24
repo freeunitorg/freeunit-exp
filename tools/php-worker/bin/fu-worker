@@ -1,0 +1,297 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * @file
+ * Makes a PHP worker for FreeUnit and compares it with classic mode.
+ *
+ *   fu-worker detect <application>
+ *   fu-worker init <application> [--classic] [--force]
+ *   fu-worker check <classic URL> <worker URL> <requests file>
+ *             [--audit=<log>] [--ignore=<regular expression>]
+ */
+
+const USAGE = <<<'TXT'
+fu-worker detect <application>
+  Names the framework and the way to run it.
+fu-worker init <application> [--classic] [--force]
+  Writes worker.php beside index.php, and unit.json. --classic adds the same
+  application in classic mode on 127.0.0.1:8081, for "check".
+fu-worker check <classic URL> <worker URL> <requests file> [--audit=<log>] [--ignore=<regex>]
+  Sends the same requests to both and prints what differs. A line of the file is
+  "/path" or "POST /path a=1&b=2".
+
+TXT;
+
+const FRAMEWORKS = [
+  // Package in composer.lock => [name, how it runs].
+  'drupal/core' => ['drupal', 'refused: use tools/drupal-worker, the kernel needs its own cleanup'],
+  'laravel/framework' => ['laravel', 'the worker of laravel/octane, unchanged'],
+  'codeigniter4/framework' => ['codeigniter', 'the worker of "spark worker:install", unchanged'],
+  'symfony/framework-bundle' => ['symfony', 'the FrankenPHP runner of symfony/runtime, unchanged'],
+];
+
+// What a worker does not load again: Reload looks at these in development.
+const WATCH = [
+  'laravel' => ['.env', 'config', 'lang', 'resources/views', 'routes'],
+  'codeigniter' => ['.env', 'app'],
+  'symfony' => ['.env', '.env.local', 'config', 'src', 'templates', 'translations'],
+  'own' => [],
+];
+
+/** @return array{name: string, version: string, how: string, public: string, missing: ?string} */
+function detect(string $dir): array {
+  $lock = is_file("$dir/composer.lock") ? json_decode(file_get_contents("$dir/composer.lock"), TRUE) : [];
+  $has = array_column($lock['packages'] ?? [], 'version', 'name');
+  $public = '.';
+  foreach (['public', 'web', 'docroot'] as $sub) {
+    if (is_file("$dir/$sub/index.php")) {
+      $public = $sub;
+      break;
+    }
+  }
+  $found = ['name' => 'own', 'version' => '', 'how' => 'index.php runs for each request, all state is put back'];
+  if (is_file("$dir/$public/wp-blog-header.php") || is_file("$dir/$public/wp/wp-blog-header.php")) {
+    $found = ['name' => 'wordpress', 'version' => '', 'how' => 'refused: it keeps its state in globals and declares functions in each request'];
+  }
+  foreach (FRAMEWORKS as $package => [$name, $how]) {
+    if (isset($has[$package])) {
+      $found = ['name' => $name, 'version' => ltrim($has[$package], 'v'), 'how' => $how];
+      break;
+    }
+  }
+  $runtime = ltrim($has['symfony/runtime'] ?? '0', 'v');
+  $missing = match (TRUE) {
+    $found['name'] === 'laravel' && !isset($has['laravel/octane']) => 'composer require laravel/octane',
+    $found['name'] === 'codeigniter' && !is_file("$dir/$public/frankenphp-worker.php") => 'php spark worker:install (CodeIgniter 4.7 or later)',
+    $found['name'] === 'symfony' && version_compare($runtime, '7.4', '<') => 'composer require "symfony/runtime:>=7.4"',
+    default => NULL,
+  };
+  return $found + ['public' => $public, 'missing' => $missing];
+}
+
+/** The thin file: only what differs between two applications. */
+function workerScript(string $dir, array $app): string {
+  $up = $app['public'] === '.' ? '__DIR__' : 'dirname(__DIR__)';
+  $package = is_file("$dir/vendor/freeunit/php-worker/autoload.php")
+    ? "$up . '/vendor/freeunit/php-worker/autoload.php'"
+    : var_export(dirname(__DIR__) . '/autoload.php', TRUE);
+  $watch = "['" . implode("', '", WATCH[$app['name']]) . "']";
+  $watch = $watch === "['']" ? '' : ", $watch";
+  $about = trim("{$app['name']} {$app['version']}");
+  // Framework services that live on set their session settings only once.
+  [$use, $parts] = $app['name'] === 'own'
+    ? ['Environment, Front, Globals, Limits, Loop, Reload, Statics', "new Environment(), new Statics(['']), new Globals(), new Limits()"]
+    : ['Environment, Front, Limits, Loop, Reload', "new Environment(keep: ['session.']), new Limits()"];
+  $start = match ($app['name']) {
+    'laravel' => <<<PHP
+      Loop::install(\$parts);
+      \$_SERVER['APP_BASE_PATH'] = $up;
+      require $up . '/vendor/laravel/octane/bin/frankenphp-worker.php';
+      PHP,
+    'codeigniter' => <<<'PHP'
+      Loop::install($parts);
+      require __DIR__ . '/frankenphp-worker.php';
+      PHP,
+    'symfony' => <<<'PHP'
+      Loop::install($parts);
+      $_SERVER['APP_RUNTIME'] ??= FreeUnit\Worker\SymfonyRuntime::class;
+      $_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/index.php';
+      require __DIR__ . '/index.php';
+      PHP,
+    'own' => <<<'PHP'
+      // Move here what starts the application, and leave in the function what serves
+      // one request. As it is, all of index.php runs each time and nothing is saved.
+      // It must not declare functions or classes: PHP cannot declare them twice.
+      (new Loop($parts))->run(static function (): void {
+        require __DIR__ . '/index.php';
+      });
+      PHP,
+  };
+  return <<<PHP
+    <?php
+
+    /**
+     * @file
+     * FreeUnit worker, made by "fu-worker init" for: $about.
+     *
+     * Yours to edit. FU_WORKER_DEV=1 in "environment" turns hot reload on.
+     */
+
+    use FreeUnit\\Worker\\{{$use}};
+
+    require $package;
+
+    \$parts = [new Front(__DIR__ . '/index.php'), $parts];
+    if (getenv('FU_WORKER_DEV')) {
+      array_unshift(\$parts, new Reload($up$watch));
+    }
+    $start
+
+    PHP;
+}
+
+function unitConfig(string $dir, array $app, bool $classic): array {
+  $root = $app['public'] === '.' ? $dir : "$dir/{$app['public']}";
+  $private = ['*/.*', '*.php', '*.php/*', '!/index.php', '!/index.php/*'];
+  if ($app['public'] === '.') {
+    array_push($private, '/vendor/*', '/unit.json', '/composer.*');
+  }
+  $php = ['type' => 'php', 'root' => $root];
+  $limits = ['limits' => ['timeout' => 60, 'requests' => 1000]];
+  $config = [
+    'listeners' => ['*:8080' => ['pass' => 'routes/worker']],
+    'applications' => [
+      'worker' => $php + ['script' => 'worker.php', 'worker' => TRUE, 'processes' => ['max' => 4, 'spare' => 2]] + $limits,
+    ],
+  ];
+  if ($classic) {
+    $config['listeners']['127.0.0.1:8081'] = ['pass' => 'routes/classic'];
+    $config['applications']['classic'] = $php + ['script' => 'index.php', 'processes' => 1] + $limits;
+  }
+  foreach (array_keys($config['applications']) as $name) {
+    $config['routes'][$name] = [
+      ['match' => ['uri' => $private], 'action' => ['return' => 404]],
+      [
+        'match' => ['uri' => ['!/index.php', '!/index.php/*']],
+        'action' => ['share' => $root . '$uri', 'fallback' => ['pass' => "applications/$name"]],
+      ],
+      ['action' => ['pass' => "applications/$name"]],
+    ];
+  }
+  return $config;
+}
+
+function init(string $dir, bool $classic, bool $force): int {
+  $app = detect($dir);
+  if ($app['missing'] || str_starts_with($app['how'], 'refused')) {
+    fwrite(STDERR, "{$app['name']}: " . ($app['missing'] ? "first run {$app['missing']}" : $app['how']) . "\n");
+    return 1;
+  }
+  $files = [
+    ($app['public'] === '.' ? $dir : "$dir/{$app['public']}") . '/worker.php' => workerScript($dir, $app),
+    "$dir/unit.json" => json_encode(unitConfig($dir, $app, $classic), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n",
+  ];
+  if (!$force && $old = array_filter(array_keys($files), 'is_file')) {
+    fwrite(STDERR, implode(' and ', $old) . " exist, --force overwrites\n");
+    return 1;
+  }
+  foreach ($files as $file => $text) {
+    if (file_put_contents($file, $text) === FALSE) {
+      return 1;
+    }
+    echo "$file\n";
+  }
+  return 0;
+}
+
+/** Sends one request as the visitor with the cookies in $jar. */
+function fetch(string $base, string $line, string $jar, ?string $ignore): array {
+  [$method, $path, $body] = str_starts_with($line, '/') ? ['GET', $line, ''] : explode(' ', $line, 3) + ['', '', ''];
+  $c = curl_init(rtrim($base, '/') . $path);
+  curl_setopt_array($c, [
+    CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => TRUE, CURLOPT_HEADER => TRUE,
+    CURLOPT_COOKIEFILE => $jar, CURLOPT_COOKIEJAR => $jar, CURLOPT_TIMEOUT => 60,
+  ]);
+  if ($body !== '') {
+    curl_setopt($c, CURLOPT_POSTFIELDS, $body);
+  }
+  $answer = curl_exec($c);
+  if ($answer === FALSE) {
+    fwrite(STDERR, "$base$path: " . curl_error($c) . "\n");
+    exit(2);
+  }
+  $time = curl_getinfo($c, CURLINFO_TOTAL_TIME) * 1000;
+  // Writes the cookie file.
+  unset($c);
+  // What differs between two classic answers too: the address, tokens, times.
+  $answer = str_replace([rtrim($base, '/'), parse_url($base, PHP_URL_HOST) . ':' . parse_url($base, PHP_URL_PORT)], ['BASE', 'HOST'], $answer);
+  $answer = preg_replace([
+    '~[A-Za-z0-9+=_-]{32,}~',
+    '~^(Set-Cookie: [^=]+=)[^;\r]*~mi',
+    '~(; expires=)[^;\r]*~i',
+    '~^(Date|Content-Length|Last-Modified|Expires):[^\r]*~mi',
+  ], ['*', '$1*', '$1*', '$1: *'], $answer);
+  if ($ignore !== NULL) {
+    $answer = preg_replace($ignore, '*', $answer) ?? exit(2);
+  }
+  return [$time, explode("\n", str_replace("\r", '', $answer))];
+}
+
+function check(string $classic, string $worker, string $file, ?string $audit, ?string $ignore): int {
+  $lines = array_values(preg_grep('~^\s*(#|$)~', file($file, FILE_IGNORE_NEW_LINES) ?: [], PREG_GREP_INVERT));
+  if (!$lines || !extension_loaded('curl')) {
+    fwrite(STDERR, $lines ? "check needs the PHP extension curl\n" : "$file: no requests\n");
+    return 2;
+  }
+  $jars = $ms = [];
+  $n = $differ = 0;
+  // Two visitors in turn, and each request twice: a leak needs a second one.
+  foreach ([1, 2] as $round) {
+    foreach ($lines as $i => $line) {
+      $who = ($i + $round) % 2 ? 'a' : 'b';
+      $answers = [];
+      foreach (['classic' => $classic, 'worker' => $worker] as $side => $base) {
+        $jars["$side $who"] ??= tempnam(sys_get_temp_dir(), 'fu-worker');
+        [$ms[$side][], $answers[$side]] = fetch($base, $line, $jars["$side $who"], $ignore);
+      }
+      $n++;
+      if ($answers['classic'] !== $answers['worker']) {
+        $differ++;
+        echo "DIFFERS: $line (round $round, visitor $who)\n";
+        for ($k = 0; ($answers['classic'][$k] ?? NULL) === ($answers['worker'][$k] ?? NULL); $k++) {
+        }
+        foreach ($answers as $side => $text) {
+          printf("  %-8s %s\n", $side, substr(trim($text[$k] ?? '(end)'), 0, 160));
+        }
+      }
+    }
+  }
+  array_map('unlink', $jars);
+  foreach ($ms as &$times) {
+    sort($times);
+    $times = sprintf('%.1f ms', $times[intdiv(count($times), 2)]);
+  }
+  echo "$n comparisons, $differ differ. Median: classic {$ms['classic']}, worker {$ms['worker']}\n";
+  if ($audit !== NULL) {
+    $places = [];
+    foreach (is_file($audit) ? file($audit, FILE_IGNORE_NEW_LINES) : [] as $line) {
+      [$path, $name, $change] = explode("\t", $line, 3);
+      $places[$name] ??= "$change (after $path)";
+    }
+    echo count($places), " places keep state between requests\n";
+    foreach ($places as $name => $change) {
+      echo "  $name: $change\n";
+    }
+  }
+  return $differ ? 1 : 0;
+}
+
+$options = $words = [];
+foreach (array_slice($argv, 1) as $arg) {
+  if (preg_match('~^--(classic|force|audit|ignore)(?:=(.*))?$~s', $arg, $m)) {
+    $options[$m[1]] = $m[2] ?? '';
+  }
+  else {
+    $words[] = $arg;
+  }
+}
+$command = array_shift($words);
+if (in_array($command, ['detect', 'init'], TRUE) && count($words) === 1) {
+  $dir = realpath($words[0]);
+  if ($dir === FALSE || !is_dir($dir)) {
+    fwrite(STDERR, "$words[0]: no such directory\n");
+    exit(2);
+  }
+  if ($command === 'init') {
+    exit(init($dir, isset($options['classic']), isset($options['force'])));
+  }
+  $app = detect($dir);
+  echo trim("{$app['name']} {$app['version']}"), ": {$app['how']}\n", $app['missing'] ? "first run: {$app['missing']}\n" : '';
+  exit(0);
+}
+if ($command === 'check' && count($words) === 3) {
+  exit(check($words[0], $words[1], $words[2], $options['audit'] ?? NULL, $options['ignore'] ?? NULL));
+}
+fwrite(STDERR, USAGE);
+exit(2);

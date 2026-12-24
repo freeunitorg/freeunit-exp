@@ -1,0 +1,20 @@
+{
+    "name": "freeunit/php-worker",
+    "description": "Runs a PHP application in FreeUnit's worker mode and puts back what each request changes",
+    "type": "library",
+    "license": "Apache-2.0",
+    "require": {
+        "php": ">=8.2"
+    },
+    "suggest": {
+        "ext-curl": "For \"fu-worker check\""
+    },
+    "autoload": {
+        "psr-4": {
+            "FreeUnit\\Worker\\": "src/"
+        }
+    },
+    "bin": [
+        "bin/fu-worker"
+    ]
+}
