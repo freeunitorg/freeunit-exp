@@ -12,6 +12,7 @@ use Composer\Autoload\ClassLoader;
 use Drupal\Component\FileCache\FileCache;
 use Drupal\Component\FileCache\FileCacheFactory;
 use Drupal\Core\Cache\DatabaseBackend;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Database;
 use Drupal\Core\DrupalKernel;
 use Drupal\Core\Site\Settings;
@@ -26,7 +27,6 @@ final class Cleaner {
   private array $keep = [
     'Drupal::container' => 1,
     Settings::class . '::instance' => 1,
-    Database::class . '::connections' => 1,
     Database::class . '::databaseInfo' => 1,
     DrupalKernel::class . '::isEnvironmentInitialized' => 1,
     FileCacheFactory::class . '::configuration' => 1,
@@ -183,8 +183,11 @@ final class Cleaner {
 
   private function kernelState(): void {
     $container = $this->kernel->getContainer();
-    $batch = &batch_get();
-    $batch = [];
+    // Loaded only after the page cache has missed, see DrupalKernel::preHandle().
+    if (function_exists('batch_get')) {
+      $batch = &batch_get();
+      $batch = [];
+    }
     // This name skips a deprecation message that costs two cache calls.
     drupal_static_reset('clear_all_skip_deprecation');
     $stack = $container->get('request_stack');
@@ -196,22 +199,49 @@ final class Cleaner {
       return;
     }
     ($this->containerCall)($container);
-    foreach (Database::getAllConnectionInfo() as $key => $targets) {
-      foreach (array_keys($targets) as $target) {
-        if ($this->connection($key, $target)?->inTransaction()) {
-          $this->recycle ??= "transaction left open on $key.$target";
-        }
-      }
-    }
+    $this->closeConnections();
   }
 
   /**
-   * An open connection; Database::getConnection() would open a new one.
+   * Closes the database connections, as PHP does at the end of a request.
+   *
+   * An open connection gives the next visitor what this one left on it: a
+   * transaction that Drupal did not start, SET, locks, temporary tables. To
+   * save the time of a new one, use PDO::ATTR_PERSISTENT in settings.php, with
+   * the same care as in classic mode.
    */
-  private function connection(string $key, string $target): ?object {
-    static $get;
-    $get ??= \Closure::bind(fn($k, $t) => self::$connections[$k][$t] ?? NULL, NULL, Database::class);
-    return $get($key, $target);
+  private function closeConnections(): void {
+    // Its cache backend, see stamp(), holds a connection too.
+    $boot = $this->bootstrapContainer();
+    \Closure::bind(function () {
+      $this->services = $this->privateServices = [];
+    }, $boot, \Drupal\Component\DependencyInjection\Container::class)();
+    $take = \Closure::bind(function (): array {
+      [$all, Database::$connections] = [Database::$connections, []];
+      return $all;
+    }, NULL, Database::class);
+    $close = \Closure::bind(function (Connection $connection): \WeakReference {
+      $client = \WeakReference::create($connection->connection);
+      // Connection and transaction manager are a cycle, so PHP would call this
+      // much later. The second call must not run queries, as SQLite's does.
+      $connection->__destruct();
+      if (isset($connection->tableDropped)) {
+        $connection->tableDropped = FALSE;
+      }
+      return $client;
+    }, NULL, Connection::class);
+    foreach ($take() as $key => $targets) {
+      foreach ($targets as $target => $connection) {
+        $client = $close($connection);
+        if ($client->get()) {
+          // A statement that is part of a cycle holds it.
+          gc_collect_cycles();
+          if ($client->get()) {
+            $this->recycle ??= "connection $key.$target is still in use";
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -305,13 +335,16 @@ final class Cleaner {
    * and writes it again. One read by primary key, no unserialize().
    */
   private function stamp(): string {
-    $boot = \Closure::bind(fn($k) => $k->bootstrapContainer, NULL, DrupalKernel::class)($this->kernel);
-    $backend = $boot->get('cache.container');
+    $backend = $this->bootstrapContainer()->get('cache.container');
     if (get_class($backend) === DatabaseBackend::class) {
       return (string) Database::getConnection()->query('SELECT [created] FROM {cache_container} WHERE [cid] = :cid', [':cid' => $this->cid])->fetchField();
     }
     // Another backend (bootstrap_container_definition): slower, same answer.
     return (string) ($backend->get($this->cid)->created ?? '');
+  }
+
+  private function bootstrapContainer(): object {
+    return \Closure::bind(fn($k) => $k->bootstrapContainer, NULL, DrupalKernel::class)($this->kernel);
   }
 
   /**
@@ -329,8 +362,7 @@ final class Cleaner {
       return $this->stamp() === $this->stamp ? NULL : 'container changed';
     }
     catch (\Exception) {
-      // Also the test for a connection that the server closed while idle.
-      return 'database connection lost';
+      return 'no answer from the database';
     }
   }
 

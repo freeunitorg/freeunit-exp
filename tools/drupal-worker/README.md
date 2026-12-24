@@ -36,11 +36,26 @@ Median, one client, Umami on SQLite, a 4-core cloud machine, 3 runs each:
 
 | Page | classic | worker |
 | --- | --- | --- |
-| cached, anonymous | 3.3 to 4.4 ms | 0.9 ms |
+| cached, anonymous | 3.2 ms | 2.6 ms |
+| cached, anonymous, on MariaDB | 2.5 ms | 1.5 ms |
 | node, signed in | 21 to 23 ms | 17 to 22 ms |
 | `/admin/content` | 121 to 143 ms | 130 to 131 ms |
 
-The gain is the bootstrap, about 3 ms a request. Heavy pages do not get faster.
+The gain is the bootstrap. Heavy pages do not get faster.
+
+## Database connections
+
+`Cleaner` closes them after each request, as PHP does in classic mode. A connection
+that stays open gives the next visitor what the last one left on it: a transaction
+that code started past the API of Drupal, `SET`, `GET_LOCK()`, temporary tables.
+After such a `BEGIN` the later requests write into a transaction that is never
+committed, and its locks block other processes.
+
+The price of a new connection is about 0.4 ms on a local MariaDB and 1.2 ms on
+SQLite, which also writes back and deletes its log when the last connection
+closes. On MariaDB `PDO::ATTR_PERSISTENT` in `settings.php` works too, and the
+same test passes with it; it saves about 0.1 ms with a local server, more with a
+remote one.
 
 ## What was checked
 
@@ -52,10 +67,14 @@ The gain is the bootstrap, about 3 ms a request. Heavy pages do not get faster.
   meanwhile: no answer for the wrong user or page.
 - `test/mem.py`: 1600 mixed requests in one process, 37 to 55 MB, no growth.
 - `test/reload.py`: 0 wrong answers with one and with three processes.
+- `test/database.py`: a raw `BEGIN`, `SET`, a lock and a temporary table do not reach
+  the next request, on MariaDB and SQLite.
+- `test/cached_first.py`: a process whose first request is a cached page stays.
 - `test/handoff.php`: what the reloader leaves for the next process; needs no Drupal.
 
 Not checked: contributed modules, Redis or Memcache, PostgreSQL, thread-safe PHP.
-On MariaDB only a lost connection and the cost of the check were tried.
+On MariaDB only `database.py`, `cached_first.py`, a restart of the database and the
+cost were tried.
 
 ## Changes by another process
 
@@ -95,7 +114,7 @@ as in classic mode.
 - Globals set at file level: `require_once` does not run again.
 - `include_once` and function definitions in `settings.php`, which is read again
   for each request.
-- `SET SESSION`, temporary tables and `putenv()` stay.
+- `putenv()` stays.
 - `exit()` works, but costs a new process.
 
 Run a test site with `STATIC_AUDIT` to find such code.

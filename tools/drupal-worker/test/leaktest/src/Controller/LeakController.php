@@ -45,6 +45,26 @@ class LeakController {
       case 'transaction': $GLOBALS['tx'] = \Drupal::database()->startTransaction(); return $this->txt('left a transaction open');
       case 'txwrite': $GLOBALS['tx'] = \Drupal::database()->startTransaction(); \Drupal::keyValue('leaktest')->set('tx', \Drupal::request()->query->get('v')); return $this->txt('written');
       case 'txread': return $this->txt((string) \Drupal::keyValue('leaktest')->get('tx'));
+      case 'dbdirty':
+        // Past the API of Drupal, so that the transaction manager knows nothing.
+        $db = \Drupal::database()->getClientConnection();
+        $mysql = \Drupal::database()->databaseType() === 'mysql';
+        match (\Drupal::request()->query->get('k')) {
+          'begin' => [$db->exec('BEGIN'), \Drupal::keyValue('leaktest')->set('raw', 'uncommitted')],
+          'set' => $db->exec($mysql ? 'SET @leaktest = 1' : 'PRAGMA cache_size = 123'),
+          'lock' => $mysql && $db->query("SELECT GET_LOCK('leaktest', 0)")->fetchAll(),
+          'temp' => $db->exec('CREATE TEMPORARY TABLE leaktest_tmp (a INT)'),
+        };
+        return $this->txt('dirty');
+      case 'dbstate':
+        $db = \Drupal::database()->getClientConnection();
+        $mysql = \Drupal::database()->databaseType() === 'mysql';
+        try { $db->query('SELECT 1 FROM leaktest_tmp')->fetchAll(); $temp = TRUE; } catch (\PDOException) { $temp = FALSE; }
+        return $this->txt(json_encode([
+          'raw' => \Drupal::keyValue('leaktest')->get('raw'), 'in transaction' => $db->inTransaction(), 'temporary table' => $temp,
+          'set' => $db->query($mysql ? 'SELECT @leaktest' : 'PRAGMA cache_size')->fetchAll(\PDO::FETCH_NUM),
+          'lock is free' => $mysql ? $db->query("SELECT IS_FREE_LOCK('leaktest')")->fetchColumn() : NULL,
+        ]));
       case 'mem': return $this->txt(round(memory_get_usage() / 1048576, 2));
     }
     return ['#markup' => 'leaktest ' . $what];
