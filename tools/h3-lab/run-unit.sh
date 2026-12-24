@@ -26,7 +26,37 @@ api() { # METHOD PATH [curl arguments]
     [ "$(cat "$R/api.code")" = 200 ] || { cat "$R/api.out" >&2; return 1; }
 }
 
+# UB=ubapp: the build with applications; see tools/app.py.
+if [ "${UB:-ub}" = ubapp ]; then
+    modules=$L/ubapp/${1:-}/build/lib/unit/modules
+else
+    modules=$R
+fi
+
 configure() { # THREADS
+    if [ "${UB:-ub}" = ubapp ]; then
+        cat >"$R/conf.json" <<END
+{
+  "settings": {"listen_threads": $1, "http": {"max_body_size": 67108864}},
+  "listeners": {
+    "127.0.0.1:$BASE": {"pass": "routes"},
+    "127.0.0.1:$((BASE + 1))": {"pass": "routes", "tls": {"certificate": "lab", "http2": true}}
+  },
+  "routes": [
+    {"match": {"uri": "/proxy/*"}, "action": {"rewrite": "/index.php", "proxy": "http://127.0.0.1:$BASE"}},
+    {"match": {"uri": "/return"}, "action": {"return": 204}},
+    {"match": {"uri": "/deny", "source": "127.0.0.1"}, "action": {"return": 403}},
+    {"match": {"uri": "*.php"}, "action": {"pass": "applications/php"}},
+    {"action": {"share": "$R/share\$uri"}}
+  ],
+  "applications": {"php": {"type": "php", "root": "$L/tools/app/php", "processes": 4,
+                           "user": "$(id -un)", "group": "$(id -gn)"}},
+  "access_log": "$R/access.log"
+}
+END
+        api PUT /config --data-binary "@$R/conf.json"
+        return
+    fi
     cat >"$R/conf.json" <<END
 {
   "settings": {"listen_threads": $1},
@@ -56,7 +86,7 @@ case $verb in
 start)
     [ $# -ge 2 ] || usage
     pair=$1 mode=$2; shift 2
-    bin=$L/ub/$pair/build/sbin/unitd
+    bin=$L/${UB:-ub}/$pair/build/sbin/unitd
     [ -x "$bin" ] || { echo "no $bin, run build-unit.sh" >&2; exit 1; }
     if [ -f "$R/pid" ] && [ -n "$(tree "$(cat "$R/pid")")" ]; then
         echo "$name runs already" >&2; exit 1
@@ -77,13 +107,14 @@ start)
             "NXT_H3LAB_CERT=$L/lab/cert.pem" "NXT_H3LAB_KEY=$L/lab/key.pem" \
             "NXT_H3LAB_STATS_TRIGGER=$R/stats.trigger" \
             "NXT_H3LAB_STATS_FILE=$R/stats.json" "$@"
+        [ "${UB:-ub}" = ub ] || set -- "NXT_H3LAB_APP=$((BASE + 1))" "$@"
     fi
 
     # Root stays root: the key and the statistics file need no other rights.
     # shellcheck disable=SC2086
     env "$@" setsid ${NOBPF:+bin/nobpf $NOBPF} "$bin" --no-daemon --pid "$R/pid" --log "$R/unit.log" \
         --control "unix:$R/control.sock" --statedir "$R/state" \
-        --tmpdir "$R/tmp" --modulesdir "$R" \
+        --tmpdir "$R/tmp" --modulesdir "$modules" \
         --user "$(id -un)" --group "$(id -gn)" </dev/null >"$R/stdout" 2>&1 &
 
     i=0

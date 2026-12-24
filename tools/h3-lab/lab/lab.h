@@ -42,6 +42,39 @@ typedef struct {
     uint64_t    late_ns, late_max;     /* sum and maximum of timer lateness */
 } lab_stats_t;
 
+/*
+ * Real requests.  With conf->app the backend does not make a lab_req_t: it
+ * gives the fields and the body to the host, and gets the answer from it.
+ * "st" is a stream of the backend and "rq" is what begin() has returned for
+ * it.  The host may call submit(), resume(), consume() and stop() from inside
+ * of these calls; flush() comes later.
+ */
+typedef struct lab_stream_s  lab_stream_t;     /* defined by each backend */
+
+typedef struct {
+    const uint8_t  *name, *value;
+    size_t         nlen, vlen;
+} lab_field_t;
+
+typedef struct lab_app_s {
+    /* NULL: the request is refused, the client may send it again. */
+    void        *(*begin)(lab_stream_t *st, const void *from);
+    /* Not 0: the connection ends. */
+    int         (*field)(void *rq, const lab_field_t *f);
+    void        (*fields_done)(void *rq, int fin);
+    /* The client may send as many bytes more as consume() tells. */
+    void        (*data)(void *rq, const uint8_t *p, size_t n);
+    void        (*end)(void *rq);
+    /* Copies the next part of the answer.  0 without eof: wait for resume(). */
+    size_t      (*read)(void *rq, uint8_t *buf, size_t size, int *eof);
+    /* The stream is over, or the client has given it up.  "st" is no longer
+       valid after this call, "rq" belongs to the host. */
+    void        (*gone)(void *rq);
+} lab_app_t;
+
+#define LAB_STOP_READ   1             /* the rest of the body is not needed */
+#define LAB_STOP_WRITE  2             /* the answer cannot be completed */
+
 typedef struct {
     int         fd;                    /* bound, non-blocking UDP socket */
     const char  *cert, *key;           /* PEM files */
@@ -58,6 +91,8 @@ typedef struct {
        memory is valid only during the call.  from is a struct sockaddr_in. */
     void        (*on_foreign)(void *arg, int worker, const uint8_t *p,
                     size_t len, const void *from);
+
+    const lab_app_t  *app;             /* NULL: answers come from lab_body */
 } lab_conf_t;
 
 typedef struct {
@@ -94,6 +129,14 @@ typedef struct {
 
     lab_stats_t *(*stats)(lab_srv_t *srv);
     void        (*destroy)(lab_srv_t *srv);
+
+    /* For conf->app; NULL if the backend has no such mode.  submit() copies
+       the fields and returns 0 if it can send them. */
+    int         (*submit)(lab_stream_t *st, const lab_field_t *f, size_t n,
+                    int body);
+    void        (*resume)(lab_stream_t *st);
+    void        (*consume)(lab_stream_t *st, size_t n);
+    void        (*stop)(lab_stream_t *st, int what);
 } lab_backend_t;
 
 extern const lab_backend_t  lab_backend;      /* one backend per library */

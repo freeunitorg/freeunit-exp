@@ -6,7 +6,7 @@ Repetitions are the outer loop, so that slow drift of the machine hits every
 variant alike.
 """
 import json, os, re, signal, subprocess, sys, time
-L = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+L = '/home/user/h3lab'
 os.chdir(L)
 CERT = ['lab/cert.pem', 'lab/key.pem']
 LOADS = {'100': ['-c', '8', '-m', '16'], '10000': ['-c', '8', '-m', '16'],
@@ -73,8 +73,9 @@ def warm(srv, port=None, proto='--h3'):
                     'https://127.0.0.1:%d/100' % (port or srv.port)], capture_output=True, timeout=60)
 
 
-def bench(srv, size, args=None, dur='3', port=None, proto='--h3', cpus='2,3'):
-    a = ['tools/bench.py', '--pid', str(srv.pid), '--cpus', cpus, '--', 'bin/h2load', proto,
+def bench(srv, size, args=None, dur='3', port=None, proto='--h3', cpus='2,3', expect=None):
+    a = ['tools/bench.py', '--pid', str(srv.pid), '--cpus', cpus, *(['--expect-size', str(expect)] if expect is not None else []),
+         '--', 'bin/h2load', proto,
          '-D', dur, '--warm-up-time', '1', '-t', '2'] + (args or LOADS[size]) \
         + ['https://127.0.0.1:%d/%s' % (port or srv.port, size)]
     r = subprocess.run(a, capture_output=True, text=True)

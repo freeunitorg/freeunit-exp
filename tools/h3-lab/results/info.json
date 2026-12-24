@@ -19,5 +19,11 @@
   "unitd_patch_sha256_drain": "87176f92f3e26652edef930ebe0ae8139ed7fd8f138e861d723207082e3fe665",
   "unitd_patch_sha256_leak_fixed": "2bdb438b202b53237c33d202fe52a734aa72636f218692e1b563b3d60e52f805",
   "unitd_patch_sha256_nobpf": "ad884a553e03967a9931c2612c33bca91e7bf8e3852e69345a668e0ccfbe420c",
-  "h2load_patch_sha256_before_leave": "a6195e308296d2b88172268c9ca7edce77979efedcb97c946d998ae1a7358a0f"
+  "h2load_patch_sha256_before_leave": "a6195e308296d2b88172268c9ca7edce77979efedcb97c946d998ae1a7358a0f",
+  "app": {
+    "unit": "68193ffa (freeunit#1200)",
+    "unitd_h3app_patch_sha256": "e9a28afaca2795f0791ec94c08cf7525846a03594c8563089b50acd4eefec0f4",
+    "php": "8.3.6",
+    "curl": "8.17.0"
+  }
 }

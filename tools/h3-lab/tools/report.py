@@ -114,6 +114,9 @@ for d in rows('workers_h1'):
         cells.setdefault((d['v'], d['size']), []).append(d['h3_req_s'])
 table('The same runs: HTTP/3 requests per second', cells, 0)
 
+bench('app', 'Through the router to PHP and files: requests per second', lambda r: r['req_s'], 0)
+bench('app', 'The same runs: CPU us of the router per request', cpu)
+
 cells = collections.OrderedDict()
 for d in rows('memory'):
     for line in d['out'].splitlines():

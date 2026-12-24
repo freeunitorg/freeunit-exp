@@ -29,11 +29,11 @@ if [ "${ASAN:-0}" = 1 ]; then
     pair=$pair-asan
     asan=" -fsanitize=address -fno-omit-frame-pointer"
 fi
-T=$L/ub/$pair
+T=$L/${UB:-ub}/$pair
 
 mkdir -p "$T"
 # Keeps the times, so make sees only real changes.
-(cd "$L/unit" && tar cf - --exclude=./.git --exclude=./build --exclude=./Makefile .) \
+(cd "${SRC:-$L/unit}" && tar cf - --exclude=./.git --exclude=./build --exclude=./Makefile .) \
     | (cd "$T" && tar xf -)
 
 mkdir -p "$T/h3lab"
@@ -65,11 +65,15 @@ export NXT_H3LAB_LIBS="h3lab/lab_$be.o h3lab/lab_util.o $libs"
 
 cd "$T"
 # Only when the configuration would differ: it rewrites build/.
-key="$flags$asan|$NXT_H3LAB_LIBS|$aux"
+key="${UB:-ub}|$flags$asan|$NXT_H3LAB_LIBS|$aux"
 if [ ! -f Makefile ] || [ "$(cat h3lab/key 2>/dev/null)" != "$key" ] \
     || [ -n "$(find configure auto -newer h3lab/key 2>/dev/null)" ]
 then
-    ./configure --openssl \
+    # The tree with applications (UB=ubapp) also has HTTP/2, to compare.
+    h2=
+    [ "${UB:-ub}" = ub ] || h2=--h2
+    # shellcheck disable=SC2086
+    ./configure --openssl $h2 \
         --cc-opt="$flags$asan -DNXT_H3LAB=1 -I$L/lab -I$I/$tls/include" \
         --ld-opt="-L$T/h3lab/lib$asan -Wl,--push-state,--no-as-needed $aux -Wl,--pop-state" \
         >h3lab/configure.log 2>&1 \
@@ -81,5 +85,10 @@ fi
 rm -f build/sbin/unitd
 make -j"${JOBS:-3}" >h3lab/make.log 2>&1 \
     || { grep -E 'error|undefined' h3lab/make.log | head -20; exit 1; }
+
+if [ "${UB:-ub}" != ub ]; then
+    { [ -f build/php.done ] || { ./configure php && touch build/php.done; } && make php; } >h3lab/php.log 2>&1 \
+        || { tail -5 h3lab/php.log; exit 1; }
+fi
 
 echo "$T/build/sbin/unitd"

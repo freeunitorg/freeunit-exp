@@ -25,7 +25,11 @@ feature, and nothing here goes into a release.
    requests and hands new clients over, so nothing is lost. The program needs no privileges and
    works in a default Docker container; where it does not, the threads pass datagrams
    on to each other and the log says so.
-5. The engine needs three things: a timer without bias, a clock finer than
+5. **A PHP application answers over HTTP/3** through the ordinary routes, on top of the
+   HTTP/2 module of freeunit#1200. For PHP answers the router needs about the same CPU as
+   with HTTP/2. Request bodies cost 1.5 times and 1 MB files 1.6 times as much (see
+   "Applications").
+6. The engine needs three things: a timer without bias, a clock finer than
    `CLOCK_MONOTONIC_COARSE`, and a limit on work per event (see
    "Where the engine did not fit").
 
@@ -298,6 +302,66 @@ full runs. Medians of 3 runs; the last three variants use two cores.
 - The probe asks every 2 ms. These are the times from the real send ("raw" in the
   records), because a slower answer makes a queue in the probe itself.
 
+## Applications (ngtcp2, OpenSSL 3.5, on freeunit#1200)
+
+The rows above answer from memory. Here a request goes the whole way: routes, PHP 8.3,
+files, a proxy, the access log. `patches/unitd-h3app.patch` applies to `68193ffa`, the
+head of the draft freeunit#1200, and joins the QUIC backend to the stream layer that
+HTTP/2 uses (`src/nxt_http_stream.c`). The HTTP/3 port takes its configuration from the
+TCP listener whose port is in `NXT_H3LAB_APP`.
+
+What the join needed:
+
+- `nxt_http_stream_open()` takes a `nxt_conn_t`, and QUIC has none for a client. It
+  uses only the listener's configuration, both addresses and the TLS flag. The new
+  `nxt_http_stream_create()` takes the configuration, and the caller sets the rest.
+- The protocol hook `request_conn` must return a `nxt_conn_t` for proxied requests.
+  Only its work queues are used, so the lab returns one empty connection per thread.
+- nghttp3 drops a malformed `:authority` without an error. A request with neither
+  `:authority` nor a valid `host` gets 400.
+- An answer stays in memory until the client acknowledges it, at most 1 MB for each
+  answer. Then PHP waits, as with HTTP/1.
+
+`tools/app.py check` asks with curl 8.17: fields and cookies, bodies to PHP from 0 to
+40 MB with and without a length, answers of 0 to 30 MB, an answer in parts, HEAD, 204,
+403, 404, 413, 431, 503, files, a proxy, a wrong length, 30 answers at once, streams that
+curl resets, 20 aborted and 4 killed clients, and `listen_threads` from 2 to 1 while PHP
+answers. All pass, also with AddressSanitizer. LeakSanitizer reports only
+the PHP processes at exit, not the router. 720 aborted requests in six rounds
+left its private memory at 89 to 90 MB from the third round on.
+
+When a client is killed in the middle of a large answer, the server learns of it only
+by the idle timeout (60 s here, 3 s in the test), and one PHP process waits so long.
+TCP usually reports a dead client sooner.
+
+Load: the same `unitd` and configuration, router on one core, PHP (4 processes) on
+another, h2load on two; 64 requests at a time (16 connections with 4 streams, or 64
+connections with HTTP/1.1). Median of 3 runs, all over TLS:
+
+| CPU us of the router per request | PHP, 6 B | PHP, 100 KB | PHP, body of 100 KB | file 100 B | file 1 MB |
+|---|---|---|---|---|---|
+| HTTP/3 | 19.8 | 456 | 307 | 18.9 | 1542 |
+| HTTP/2 | 16.9 | 446 | 202 | 9.7 | 963 |
+| HTTP/1.1 | 25.7 | 425 | 200 | 19.5 | 761 (2 runs) |
+
+| Requests per second | PHP, 6 B | PHP, 100 KB | PHP, body of 100 KB | file 100 B | file 1 MB |
+|---|---|---|---|---|---|
+| HTTP/3 | 48,900 | 1,940 | 2,970 | 52,700 | 638 |
+| HTTP/2 | 56,200 | 1,720 | 2,930 | 101,700 | 1,035 |
+| HTTP/1.1 | 38,300 | 1,970 | 2,970 | 51,100 | 1,364 (2 runs) |
+
+Runs differ by up to 50 %. #1200 closes a connection after 1,000 requests, and h2load does not come
+back after that, so the lab patch lifts this limit; the HTTP/3 lab has none.
+
+Two things seen on the way that are not about HTTP/3:
+
+- HTTP/1.1, 64 connections, 1 MB files over TLS, router on one core: in some runs about
+  half of the connections got no answer for 3 s while the others were served. This is why
+  one run is left out. The cause was not looked for.
+- A PHP process that waits for a slow client ignores SIGTERM, so `unitd` does not stop.
+  Seen with plain HTTP/1.1 (`--limit-rate`, a 100 MB answer) and with HTTP/3.
+  Not compared with `master`.
+
 ## Where the engine did not fit
 
 File and line are of FreeUnit `f4c3d9d`.
@@ -331,8 +395,8 @@ File and line are of FreeUnit `f4c3d9d`.
 
 ## Not measured
 
-Real network cards, more than two busy router threads, 0-RTT, request bodies,
-real applications behind HTTP/3, browsers, ARM.
+Real network cards, more than two busy router threads, 0-RTT, browsers, ARM, applications
+other than PHP, WebSocket over HTTP/3.
 
 ## Run it
 
@@ -348,9 +412,11 @@ python3 tools/measure.py backends ngtcp2-ossl35,ossl41,rust 3
 python3 tools/measure.py hosts ngtcp2-ossl35 3
 python3 tools/measure.py neighbours 0
 python3 tools/workers.py rebind 3             # also: nobpf, grow, shrink, again, leave, load, detour, h1
+./app-setup.sh                               # PHP over HTTP/3: tree, curl, unitd
+python3 tools/app.py check                   # also: asan, load 3
 python3 tools/report.py                      # the tables of this page
 ```
 
-The patch adds `src/nxt_h3lab.c` to the router; environment variables
+`patches/unitd-h3lab.patch` adds `src/nxt_h3lab.c` to the router; environment variables
 `NXT_H3LAB_*` control it, and without them it does nothing. A plain `gcc` build
 needs the variables that `build-unit.sh` sets.

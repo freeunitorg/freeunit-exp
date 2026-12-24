@@ -7,7 +7,8 @@
  * hash table; the timers of all connections are in one binary heap, so the
  * host needs only one timer.  The library does no I/O.
  *
- * Environment: LAB_CC=cubic|reno|bbr.
+ * Environment: LAB_CC=cubic|reno|bbr, LAB_IDLE_MS (60000): the connection ends
+ * after this time without a packet from the client.
  */
 #define _GNU_SOURCE
 #include "lab.h"
@@ -48,9 +49,18 @@
 #define SCID_LEN      16
 #define CID_HASH      16384
 #define CIDS_MAX      16
+#define CHUNK         16384
+#define UNACKED_MAX   (1 << 20)     /* of one answer */
 
 typedef struct conn_s    conn_t;
-typedef struct stream_s  stream_t;
+typedef lab_stream_t     stream_t;
+
+/* A part of an answer, until the client has it. */
+typedef struct chunk_s {
+    struct chunk_s  *next;
+    size_t          len, acked;
+    uint8_t         data[CHUNK];
+} chunk_t;
 
 typedef struct cid_s {
     struct cid_s  *next;
@@ -58,7 +68,7 @@ typedef struct cid_s {
     uint8_t       len, data[NGTCP2_MAX_CIDLEN];
 } cid_t;
 
-struct stream_s {
+struct lab_stream_s {
     conn_t        *c;
     int64_t       id;
     stream_t      *prev, *next;
@@ -66,6 +76,15 @@ struct stream_s {
     size_t        path_size;
     size_t        left;
     char          clen[24];
+
+    /* conf.app */
+    void          *app;
+    chunk_t       *chunks, **clast;
+    size_t        unacked;
+    uint8_t       ended;                    /* the client has sent all */
+    uint8_t       blocked;                  /* nghttp3 waits for data */
+    uint8_t       stop, stopped;            /* LAB_STOP_ */
+    uint64_t      error;
 };
 
 struct conn_s {
@@ -84,6 +103,7 @@ struct conn_s {
     uint64_t                last_call;          /* the time of the last GOAWAY */
     int                     hpos;               /* in the heap, -1 if not */
     uint8_t                 dirty;
+    uint8_t                 stops;              /* streams with a new stop */
 };
 
 struct lab_srv_s {
@@ -97,6 +117,7 @@ struct lab_srv_s {
     int                 nheap, aheap;
     int                 draining;
     ngtcp2_cc_algo      cc;
+    uint64_t            idle;
     uint8_t             secret[32];
     uint8_t             rnd[4096];
     size_t              nrnd;
@@ -329,6 +350,7 @@ stream_new(conn_t *c, int64_t id)
     if (st != NULL) {
         st->c = c;
         st->id = id;
+        st->clast = &st->chunks;
         st->next = c->streams;
         if (st->next != NULL) {
             st->next->prev = st;
@@ -339,8 +361,26 @@ stream_new(conn_t *c, int64_t id)
 }
 
 static void
+stream_gone(stream_t *st)
+{
+    void  *app = st->app;
+
+    if (app != NULL) {
+        st->app = NULL;
+        st->c->srv->conf.app->gone(app);
+    }
+}
+
+static void
 stream_free(stream_t *st)
 {
+    chunk_t  *k;
+
+    stream_gone(st);
+    while ((k = st->chunks) != NULL) {
+        st->chunks = k->next;
+        free(k);
+    }
     if (st->req != NULL) {
         st->req->dead = 1;
         st->req->stream = NULL;
@@ -356,6 +396,38 @@ stream_free(stream_t *st)
     free(st);
 }
 
+static void
+stream_stop(stream_t *st, int what, uint64_t error)
+{
+    st->stop |= what;
+    st->error = error;
+    st->c->stops = 1;
+    mark(st->c);
+}
+
+/* Not from a callback of nghttp3, so it waits for conn_write(). */
+
+static void
+conn_stops(conn_t *c)
+{
+    int       what;
+    stream_t  *st;
+
+    c->stops = 0;
+    for (st = c->streams; st != NULL; st = st->next) {
+        what = st->stop & ~st->stopped;
+        st->stopped |= what;
+        if (what & LAB_STOP_WRITE) {
+            nghttp3_conn_shutdown_stream_write(c->h3, st->id);
+            (void) ngtcp2_conn_shutdown_stream_write(c->q, 0, st->id, st->error);
+        }
+        if (what & LAB_STOP_READ) {
+            (void) nghttp3_conn_shutdown_stream_read(c->h3, st->id);
+            (void) ngtcp2_conn_shutdown_stream_read(c->q, 0, st->id, st->error);
+        }
+    }
+}
+
 static int
 h3_begin_headers(nghttp3_conn *h3, int64_t id, void *u, void *su)
 {
@@ -367,6 +439,15 @@ h3_begin_headers(nghttp3_conn *h3, int64_t id, void *u, void *su)
         return NGHTTP3_ERR_CALLBACK_FAILURE;
     }
     nghttp3_conn_set_stream_user_data(h3, id, st);
+    if (c->srv->conf.app != NULL) {
+        c->srv->st.reqs++;
+        st->app = c->srv->conf.app->begin(st,
+                                          ngtcp2_conn_get_path(c->q)->remote.addr);
+        if (st->app == NULL) {
+            stream_stop(st, LAB_STOP_READ | LAB_STOP_WRITE,
+                        NGHTTP3_H3_REQUEST_REJECTED);
+        }
+    }
     return 0;
 }
 
@@ -377,7 +458,23 @@ h3_recv_header(nghttp3_conn *h3, int64_t id, int32_t token, nghttp3_rcbuf *name,
     stream_t     *st = su;
     nghttp3_vec  v;
 
-    (void) h3; (void) id; (void) name; (void) flags; (void) u;
+    conn_t       *c = u;
+    lab_field_t  f;
+
+    (void) h3; (void) id; (void) flags;
+    if (c->srv->conf.app != NULL) {
+        if (st == NULL || st->app == NULL) {
+            return 0;
+        }
+        v = nghttp3_rcbuf_get_buf(name);
+        f.name = v.base;
+        f.nlen = v.len;
+        v = nghttp3_rcbuf_get_buf(value);
+        f.value = v.base;
+        f.vlen = v.len;
+        return c->srv->conf.app->field(st->app, &f) == 0
+               ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;
+    }
     if (token == NGHTTP3_QPACK_TOKEN__PATH && st != NULL) {
         v = nghttp3_rcbuf_get_buf(value);
         st->path_size = lab_parse_size(v.base, v.len);
@@ -392,7 +489,14 @@ h3_end_headers(nghttp3_conn *h3, int64_t id, int fin, void *u, void *su)
     stream_t   *st = su;
     lab_req_t  *r;
 
-    (void) h3; (void) id; (void) fin;
+    (void) h3; (void) id;
+    if (c->srv->conf.app != NULL) {
+        if (st != NULL && st->app != NULL) {
+            st->ended = fin != 0;
+            c->srv->conf.app->fields_done(st->app, fin);
+        }
+        return 0;
+    }
     r = calloc(1, sizeof(*r));
     if (r == NULL || st == NULL) {
         free(r);
@@ -418,8 +522,62 @@ static int
 h3_recv_data(nghttp3_conn *h3, int64_t id, const uint8_t *p, size_t n, void *u,
     void *su)
 {
-    (void) h3; (void) p; (void) su;
+    conn_t    *c = u;
+    stream_t  *st = su;
+
+    (void) h3;
+    if (st != NULL && st->app != NULL) {
+        c->srv->conf.app->data(st->app, p, n);
+        return 0;
+    }
     consumed(u, id, n);
+    return 0;
+}
+
+static int
+h3_end_stream(nghttp3_conn *h3, int64_t id, void *u, void *su)
+{
+    conn_t    *c = u;
+    stream_t  *st = su;
+
+    (void) h3; (void) id;
+    if (st != NULL && st->app != NULL && !st->ended) {
+        st->ended = 1;
+        c->srv->conf.app->end(st->app);
+    }
+    return 0;
+}
+
+static int
+h3_acked(nghttp3_conn *h3, int64_t id, uint64_t n, void *u, void *su)
+{
+    size_t    m;
+    chunk_t   *k;
+    stream_t  *st = su;
+
+    (void) u;
+    if (st == NULL) {
+        return 0;
+    }
+    while (n != 0 && (k = st->chunks) != NULL) {
+        m = k->len - k->acked;
+        m = n < m ? n : m;
+        k->acked += m;
+        st->unacked -= m;
+        n -= m;
+        if (k->acked != k->len) {
+            break;
+        }
+        st->chunks = k->next;
+        if (k->next == NULL) {
+            st->clast = &st->chunks;
+        }
+        free(k);
+    }
+    if (st->blocked && st->unacked < UNACKED_MAX) {
+        st->blocked = 0;
+        (void) nghttp3_conn_resume_stream(h3, id);
+    }
     return 0;
 }
 
@@ -465,9 +623,44 @@ static nghttp3_ssize
 h3_read_body(nghttp3_conn *h3, int64_t id, nghttp3_vec *vec, size_t cnt,
     uint32_t *flags, void *u, void *su)
 {
+    int       eof = 0;
+    size_t    n;
+    chunk_t   *k;
+    conn_t    *c = u;
     stream_t  *st = su;
 
-    (void) h3; (void) id; (void) cnt; (void) u;
+    (void) h3; (void) id; (void) cnt;
+    if (c->srv->conf.app != NULL) {
+        if (st->app == NULL || st->unacked >= UNACKED_MAX) {
+            st->blocked = 1;
+            return NGHTTP3_ERR_WOULDBLOCK;
+        }
+        k = malloc(sizeof(*k));
+        if (k == NULL) {
+            return NGHTTP3_ERR_CALLBACK_FAILURE;
+        }
+        n = c->srv->conf.app->read(st->app, k->data, CHUNK, &eof);
+        if (eof) {
+            *flags |= NGHTTP3_DATA_FLAG_EOF;
+        }
+        if (n == 0) {
+            free(k);
+            if (!eof) {
+                st->blocked = 1;
+                return NGHTTP3_ERR_WOULDBLOCK;
+            }
+            return 0;
+        }
+        k->next = NULL;
+        k->len = n;
+        k->acked = 0;
+        *st->clast = k;
+        st->clast = &k->next;
+        st->unacked += n;
+        vec[0].base = k->data;
+        vec[0].len = n;
+        return 1;
+    }
     /* The memory never moves, so the library may keep the pointer until the
        peer acknowledges the data. */
     vec[0].base = lab_body;
@@ -483,6 +676,8 @@ static const nghttp3_callbacks  h3_cb = {
     .end_headers = h3_end_headers,
     .recv_data = h3_recv_data,
     .deferred_consume = h3_deferred_consume,
+    .end_stream = h3_end_stream,
+    .acked_stream_data = h3_acked,
     .stream_close = h3_stream_close,
     .stop_sending = h3_stop_sending,
     .reset_stream = h3_reset_stream,
@@ -636,6 +831,24 @@ q_max_stream_data(ngtcp2_conn *q, int64_t id, uint64_t max, void *u, void *su)
            ? NGTCP2_ERR_CALLBACK_FAILURE : 0;
 }
 
+/* The client gives up the request or does not want the answer. */
+
+static void
+stream_cancel(conn_t *c, int64_t id, int answer)
+{
+    stream_t  *st;
+
+    if (c->h3 == NULL || (id & 3) != 0) {
+        return;
+    }
+    st = nghttp3_conn_get_stream_user_data(c->h3, id);
+    if (st != NULL && st->app != NULL && (answer || !st->ended)) {
+        stream_gone(st);
+        stream_stop(st, LAB_STOP_READ | LAB_STOP_WRITE,
+                    NGHTTP3_H3_REQUEST_CANCELLED);
+    }
+}
+
 static int
 q_stream_reset(ngtcp2_conn *q, int64_t id, uint64_t fin, uint64_t err, void *u,
     void *su)
@@ -643,6 +856,7 @@ q_stream_reset(ngtcp2_conn *q, int64_t id, uint64_t fin, uint64_t err, void *u,
     conn_t  *c = u;
 
     (void) q; (void) fin; (void) err; (void) su;
+    stream_cancel(c, id, 0);
     return c->h3 != NULL && nghttp3_conn_shutdown_stream_read(c->h3, id) != 0
            ? NGTCP2_ERR_CALLBACK_FAILURE : 0;
 }
@@ -650,6 +864,7 @@ q_stream_reset(ngtcp2_conn *q, int64_t id, uint64_t fin, uint64_t err, void *u,
 static int
 q_stop_sending(ngtcp2_conn *q, int64_t id, uint64_t err, void *u, void *su)
 {
+    stream_cancel(u, id, 1);
     return q_stream_reset(q, id, 0, err, u, su);
 }
 
@@ -777,7 +992,7 @@ conn_new(lab_srv_t *s, const ngtcp2_pkt_hd *hd, const ngtcp2_path *path,
     tp.initial_max_data = 1 << 20;
     tp.initial_max_streams_bidi = 100;
     tp.initial_max_streams_uni = 3;
-    tp.max_idle_timeout = 60 * NGTCP2_SECONDS;
+    tp.max_idle_timeout = s->idle;
     tp.active_connection_id_limit = 7;
     tp.stateless_reset_token_present = 1;
     tp.original_dcid = hd->dcid;
@@ -949,6 +1164,9 @@ conn_write(conn_t *c)
     ngtcp2_pkt_info      pi;
     ngtcp2_path_storage  ps;
 
+    if (c->stops) {
+        conn_stops(c);
+    }
     ngtcp2_path_storage_zero(&ps);
     n = ngtcp2_conn_write_aggregate_pkt2(c->q, &ps.path, &pi, s->tx, TX_BUF,
                                          &gso, write_pkt, TX_PKTS, lab_now());
@@ -1223,6 +1441,55 @@ ng_respond(lab_srv_t *s, lab_req_t *r, int status)
     (void) s;
 }
 
+static int
+ng_submit(lab_stream_t *st, const lab_field_t *f, size_t n, int body)
+{
+    int                  r;
+    size_t               i;
+    nghttp3_nv           *nv;
+    nghttp3_data_reader  dr = { h3_read_body };
+
+    nv = calloc(n, sizeof(*nv));
+    if (nv == NULL) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        nv[i].name = (uint8_t *) f[i].name;
+        nv[i].namelen = f[i].nlen;
+        nv[i].value = (uint8_t *) f[i].value;
+        nv[i].valuelen = f[i].vlen;
+    }
+    r = nghttp3_conn_submit_response(st->c->h3, st->id, nv, n,
+                                     body ? &dr : NULL);
+    free(nv);
+    mark(st->c);
+    return r;
+}
+
+static void
+ng_resume(lab_stream_t *st)
+{
+    if (st->blocked && st->unacked < UNACKED_MAX) {
+        st->blocked = 0;
+        (void) nghttp3_conn_resume_stream(st->c->h3, st->id);
+        mark(st->c);
+    }
+}
+
+static void
+ng_consume(lab_stream_t *st, size_t n)
+{
+    consumed(st->c, st->id, n);
+    mark(st->c);
+}
+
+static void
+ng_stop(lab_stream_t *st, int what)
+{
+    stream_stop(st, what, (what & LAB_STOP_WRITE) ? NGHTTP3_H3_INTERNAL_ERROR
+                                                  : NGHTTP3_H3_NO_ERROR);
+}
+
 static void
 ng_drain(lab_srv_t *s, int close)
 {
@@ -1301,6 +1568,8 @@ ng_create(const lab_conf_t *conf)
     } else if (e != NULL && strcmp(e, "bbr") == 0) {
         s->cc = NGTCP2_CC_ALGO_BBR;
     }
+    e = getenv("LAB_IDLE_MS");
+    s->idle = (e != NULL ? strtoull(e, NULL, 10) : 60000) * NGTCP2_MILLISECONDS;
     rnd(s, s->secret, sizeof(s->secret));
     getsockname(conf->fd, (struct sockaddr *) &s->local, &sl);
     if (conf->gro) {
@@ -1347,4 +1616,5 @@ ng_create(const lab_conf_t *conf)
 const lab_backend_t  lab_backend = {
     LAB_NAME, ng_create, ng_readable, ng_writable, ng_want_write, ng_deadline,
     ng_timer, ng_respond, write_all, ng_inject, ng_drain, ng_stats, ng_destroy,
+    ng_submit, ng_resume, ng_consume, ng_stop,
 };
