@@ -65,13 +65,30 @@ timeout, and "killed" after it.
 
 ## The city
 
-A street is a milestone, a house is an open issue or pull request, and a click
-leads to it on GitHub. What moves stands for a fact:
+A house is an open issue or pull request, and a click leads to it on GitHub. The
+same houses stand in three orders, and buttons switch between them:
+
+| View | A street is | A quarter in it is |
+| --- | --- | --- |
+| Plans | a milestone | a part of the server |
+| Components | a part of the server | a milestone |
+| Tasks | a type of work | a part of the server |
+
+The part and the type come from the begin of the title, such as `fix(router):`
+or `tls:`, because the state of the project has no labels. `src/Address.php` has
+the words. A title without such a word goes to "Other" and "Not named in the
+title". Each part has its own kind of building: a clock tower for the router and
+the core, a radio mast for HTTP, a castle for TLS, gables for the languages, an
+observatory for the tests, a library for the documentation, a factory for builds
+and releases. A round sign marks a fix, a feature or a cleanup.
+
+The legend explains the marks and counts them. Each of its lines is a filter
+that leaves only its houses lit, one at a time.
 
 | In the city | Means |
 | --- | --- |
-| building site with a worker or a crane | a draft |
-| warm house | in review |
+| building site with a dashed plan | a draft |
+| finished house with lit windows | in review |
 | garden | an issue |
 | blue house | a finished item of the next release |
 | string of lights | new, or left the draft state, in the last day |

@@ -55,6 +55,10 @@ class FreeunitHooks {
         $this->t('No idle process at the last look: @names', ['@names' => implode(', ', $full)]),
       ],
       $project['error'] !== NULL => [RequirementSeverity::Warning, $project['error']],
+      Settings::get('freeunit_project') && $project['data'] === NULL => [
+        RequirementSeverity::Warning,
+        $this->t('Nothing has been collected'),
+      ],
       (strtotime($project['data']['stale_after'] ?? '') ?: PHP_INT_MAX) < $this->time->getCurrentTime() => [
         RequirementSeverity::Warning,
         $this->t('The state of the FreeUnit project is old.'),

@@ -162,34 +162,53 @@ class Panels {
     $next = $record['data']['next_release'];
     $day = $this->time->getCurrentTime() - 86400;
     $streets = [];
+    $counts = [];
+    $open = 0;
     foreach ($record['data']['milestones'] ?? [] as $milestone) {
       $title = (string) ($milestone['title'] ?? '?');
-      $houses = [];
+      $quarters = array_fill_keys(Address::quarters(), []);
       foreach ($milestone['open'] ?? [] as $item) {
         $since = $record['items'][$item['number'] ?? 0]['since'] ?? 0;
         $checks = ($item['number'] ?? NULL) === ($next['candidate']['number'] ?? 0) ? $next['candidate']['checks'] ?? [] : [];
-        if ($house = $this->house($item, $since > $day, $checks)) {
-          $houses[] = $house;
+        $address = Address::of((string) ($item['title'] ?? ''));
+        if ($house = $this->house($item, $address, $since > $day, $checks)) {
+          $quarters[$address->quarter][] = $house;
+          foreach (explode(' ', $house['#wrapper_attributes']['data-marks']) as $mark) {
+            $counts[$mark] = ($counts[$mark] ?? 0) + 1;
+          }
         }
       }
+      $quarters = array_filter($quarters);
+      $houses = array_sum(array_map(count(...), $quarters));
+      $open += $houses;
       // Only the next release has a count of the finished items.
       $is_next = $title === ($next['milestone'] ?? NULL);
       $done = $is_next ? (int) ($next['closed_items'] ?? 0) : 0;
       if (!$houses && !$done) {
         continue;
       }
-      $streets[] = [
-        '#theme' => 'item_list',
-        '#title' => $done
-          ? $this->t('@milestone: @open open, @done done', [
-            '@milestone' => $title,
-            '@open' => count($houses),
-            '@done' => $done,
-          ])
-          : $this->t('@milestone: @open open', ['@milestone' => $title, '@open' => count($houses)]),
-        '#items' => $houses,
-        '#attributes' => ['class' => ['freeunit-street'], 'data-done' => $done],
+      $street = [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['freeunit-street'], 'data-name' => $title],
+        'name' => [
+          '#type' => 'html_tag',
+          '#tag' => 'h3',
+          '#value' => $done
+            ? $this->t('@milestone: @open open, @done done', [
+              '@milestone' => $title,
+              '@open' => $houses,
+              '@done' => $done,
+            ])
+            : $this->t('@milestone: @open open', ['@milestone' => $title, '@open' => $houses]),
+        ],
       ];
+      foreach ($quarters as $name => $items) {
+        $street[$name] = $this->quarter($name, $this->quarterName($name), $items);
+      }
+      if ($done) {
+        $street['done'] = $this->quarter('done', $this->t('Done'), [], $done);
+      }
+      $streets[] = $street;
     }
 
     $fresh = array_sum(array_column(
@@ -212,21 +231,113 @@ class Panels {
         'data-rate' => round($rate ?? 0, 1),
       ],
       '#attached' => ['library' => ['freeunit/city']],
+      'legend' => $this->legend($counts, $open),
       'streets' => $streets,
       'news' => ['#theme' => 'item_list', '#items' => $news, '#access' => $news !== []],
-      'legend' => [
-        '#type' => 'html_tag',
-        '#tag' => 'p',
-        '#value' => $this->t('Building site: draft. Warm house: in review. Garden: issue. Blue house: done. String of lights: new or changed in the last day. Smoke: checks are running. Red flag: checks failed.'),
-      ],
     ];
+    return $build;
+  }
+
+  /**
+   * One quarter of a street.
+   */
+  protected function quarter(string $name, TranslatableMarkup $title, array $houses, int $done = 0): array {
+    return [
+      '#type' => 'container',
+      '#attributes' => [
+        'class' => ['freeunit-quarter', "freeunit-quarter--$name"],
+        'data-quarter' => $name,
+        'data-name' => $title,
+        'data-done' => $done,
+      ],
+      'name' => [
+        '#type' => 'html_tag',
+        '#tag' => 'h4',
+        '#value' => $this->t('@quarter: @count', ['@quarter' => $title, '@count' => $done ?: count($houses)]),
+      ],
+      'houses' => ['#theme' => 'item_list', '#items' => $houses, '#access' => $houses !== []],
+    ];
+  }
+
+  /**
+   * Names a quarter for people.
+   */
+  protected function quarterName(string $name): TranslatableMarkup {
+    return match ($name) {
+      'core' => $this->t('Router and core'),
+      'http' => $this->t('HTTP'),
+      'tls' => $this->t('TLS'),
+      'languages' => $this->t('Languages'),
+      'tests' => $this->t('Tests'),
+      'docs' => $this->t('Documentation'),
+      'build' => $this->t('Build and release'),
+      default => $this->t('Other'),
+    };
+  }
+
+  /**
+   * Explains the marks of the houses and counts them.
+   *
+   * The script turns each line with a mark into a filter.
+   */
+  protected function legend(array $counts, int $open): array {
+    $groups = [
+      'state' => [$this->t('State'), [
+        'state-draft' => $this->t('Building site: draft'),
+        'state-ready' => $this->t('House: in review'),
+        'state-plot' => $this->t('Garden: issue'),
+        'is-new' => $this->t('String of lights: new or changed in the last day'),
+        'is-busy' => $this->t('Smoke: checks are running'),
+        'is-broken' => $this->t('Red flag: checks failed'),
+      ]],
+      'kind' => [$this->t('Type'), [
+        'kind-fix' => $this->t('Fix'),
+        'kind-feature' => $this->t('New feature'),
+        'kind-cleanup' => $this->t('Cleanup'),
+        'kind-tests' => $this->t('Tests'),
+        'kind-docs' => $this->t('Documentation'),
+        'kind-build' => $this->t('Build and release'),
+        'kind-unknown' => $this->t('Not named in the title'),
+      ]],
+    ];
+    // A tag with one house is no group.
+    $tags = array_filter($counts, static fn (int $count, string $mark): bool => $count > 1 && str_starts_with($mark, 'tag-'), ARRAY_FILTER_USE_BOTH);
+    arsort($tags);
+    foreach (array_keys($tags) as $mark) {
+      $tags[$mark] = substr(strtr($mark, '_', ' '), 4);
+    }
+    $groups['tag'] = [$this->t('Tag'), $tags];
+
+    $build = [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['freeunit-legend'], 'data-open' => $open],
+    ];
+    foreach ($groups as $group => [$title, $marks]) {
+      $items = [];
+      foreach ($marks as $mark => $name) {
+        $items[] = [
+          '#markup' => $this->t('@name: @count', ['@name' => $name, '@count' => $counts[$mark] ?? 0]),
+          '#wrapper_attributes' => [
+            'data-mark' => $mark,
+            'data-name' => $name,
+            'data-count' => $counts[$mark] ?? 0,
+          ],
+        ];
+      }
+      $build[$group] = [
+        '#theme' => 'item_list',
+        '#title' => $title,
+        '#items' => $items,
+        '#access' => $items !== [],
+      ];
+    }
     return $build;
   }
 
   /**
    * One house of the city, or an empty array if the item has no good address.
    */
-  protected function house(array $item, bool $new, array $checks): array {
+  protected function house(array $item, Address $address, bool $new, array $checks): array {
     $url = (string) ($item['url'] ?? '');
     if (!str_starts_with($url, 'https://github.com/')) {
       return [];
@@ -237,6 +348,10 @@ class Panels {
       default => ['ready', $this->t('in review')],
     };
     $classes = ['freeunit-house', "freeunit-house--$class"];
+    $marks = ["state-$class", "kind-$address->kind"];
+    foreach ($address->tags as $tag) {
+      $marks[] = 'tag-' . strtr($tag, ' ', '_');
+    }
     $states = [$state];
     if ($new) {
       $classes[] = 'is-new';
@@ -260,7 +375,10 @@ class Panels {
       '#title' => $name,
       '#url' => Url::fromUri($url),
       '#attributes' => ['title' => $name],
-      '#wrapper_attributes' => ['class' => $classes],
+      '#wrapper_attributes' => [
+        'class' => $classes,
+        'data-marks' => implode(' ', [...$marks, ...array_slice($classes, 2)]),
+      ],
     ];
   }
 

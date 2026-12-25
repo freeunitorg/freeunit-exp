@@ -6,6 +6,7 @@ namespace Drupal\Tests\freeunit\Kernel;
 
 use Drupal\Core\Extension\Requirement\RequirementSeverity;
 use Drupal\Core\Session\AnonymousUserSession;
+use Drupal\freeunit\Address;
 use Drupal\freeunit\Collector;
 use Drupal\freeunit\Hook\FreeunitHooks;
 use Drupal\freeunit\Panels;
@@ -232,6 +233,77 @@ class PanelsTest extends KernelTestBase {
   }
 
   /**
+   * Tests that a title leads to a quarter, a type and tags.
+   */
+  #[DataProvider('providerAddress')]
+  public function testAddress(string $title, string $quarter, string $kind, array $tags): void {
+    $address = Address::of($title);
+    $this->assertSame([$quarter, $kind, $tags], [$address->quarter, $address->kind, $address->tags]);
+  }
+
+  /**
+   * Titles of pull requests and issues of FreeUnit.
+   */
+  public static function providerAddress(): array {
+    return [
+      ['fix(router): keep the idle timer right', 'core', 'fix', ['router']],
+      ['feat(h2): progress timer', 'http', 'feature', ['h2']],
+      ['feat(docker): add a dev kit image', 'build', 'feature', ['docker']],
+      ['router, h1proto, conf: queue retraction', 'core', 'unknown', ['router', 'http', 'conf']],
+      ['access log: write REDACTED', 'core', 'unknown', ['access log']],
+      ['Main, Tests: follow-up', 'core', 'unknown', ['main']],
+      ['Node.js: aligned more calls', 'languages', 'unknown', ['node']],
+      ['test(python): check the body', 'tests', 'tests', ['python']],
+      ['docs(acme): use the lego 5 commands', 'docs', 'docs', ['acme']],
+      ['build(deps): Bump something', 'build', 'build', ['build', 'deps']],
+      ['Fix control socket defects', 'other', 'fix', []],
+      ['Keep a stored configuration: a note', 'other', 'unknown', []],
+      ['1.38: decisions', 'other', 'unknown', []],
+      ['', 'other', 'unknown', []],
+    ];
+  }
+
+  /**
+   * Tests that the legend counts the houses it can light.
+   */
+  public function testLegend(): void {
+    $file = $this->siteDirectory . '/state.json';
+    $this->setSetting('freeunit_project', $file);
+    $item = static fn (int $number, string $title, bool $draft): array => [
+      'number' => $number,
+      'type' => 'pull',
+      'title' => $title,
+      'draft' => $draft,
+      'url' => "https://github.com/a/b/pull/$number",
+    ];
+    file_put_contents($file, json_encode([
+      'version' => 1,
+      'next_release' => [],
+      'milestones' => [
+        ['title' => '1', 'open' => [$item(1, 'fix(tls): a', TRUE), $item(2, 'tls: b', FALSE)]],
+        ['title' => '2', 'open' => [$item(3, 'fix(php): c', TRUE)]],
+      ],
+    ]));
+    $this->container->get(Collector::class)->collect();
+    $build = $this->container->get(Panels::class)->city();
+    $text = $this->text($build);
+    $lines = [
+      'Building site: draft: 2',
+      'House: in review: 1',
+      'Garden: issue: 0',
+      'Fix: 2',
+      'tls: 2',
+      'TLS: 2',
+      'Languages: 1',
+    ];
+    foreach ($lines as $line) {
+      $this->assertStringContainsString($line, $text);
+    }
+    $this->assertStringNotContainsString('php: 1', $text, 'A tag of one house is left out.');
+    $this->assertCount(2, $this->cssSelect('.freeunit-quarter--tls li[data-marks~=tag-tls]'));
+  }
+
+  /**
    * Tests the status report of a site with only the project as a source.
    */
   public function testProjectRequirement(): void {
@@ -240,6 +312,7 @@ class PanelsTest extends KernelTestBase {
 
     $file = $this->siteDirectory . '/state.json';
     $this->setSetting('freeunit_project', $file);
+    $this->assertStringContainsString('Nothing has been collected', (string) $requirement()['value']);
     $collect = function (string $stale) use ($file): void {
       file_put_contents($file, json_encode([
         'version' => 1,

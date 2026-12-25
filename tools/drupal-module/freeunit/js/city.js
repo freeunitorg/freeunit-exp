@@ -42,16 +42,90 @@
     return path(shapes[kind], fill) + path(snow[kind], '#eef3ff', 'class="snow"');
   };
 
+  // The colour of the walls of a quarter, and its landmark: what stands on the
+  // walls of its houses, which begin at y. A draft shows it as a dashed plan.
+  const QUARTERS = {
+    // A clock tower with a flat roof.
+    core: {
+      wall: '#c8553d',
+      top: (y, n, fill) =>
+        path(`M4 ${y}V${y - 3}H12V${y - 14}L18 ${y - 19}L24 ${y - 14}V${y - 3}H32V${y}Z`, fill) +
+        `<circle class="detail" cx="18" cy="${y - 9}" r="3.5" fill="#f4f1de"/>${path(`M18 ${y - 11.5}V${y - 9}H20`, 'none', 'class="detail" stroke="#1a1d3a"')}` +
+        path(`M12 ${y - 14}L18 ${y - 19}L24 ${y - 14}L18 ${y - 16}Z`, '#eef3ff', 'class="snow"'),
+    },
+    // A radio mast with waves.
+    http: {
+      wall: '#d98a3d',
+      top: (y, n, fill) =>
+        path(`M4 ${y}V${y - 4}H32V${y}Z`, fill) +
+        path(`M14 ${y - 4}L18 ${y - 18}L22 ${y - 4}M15.5 ${y - 9}H20.5`, 'none', `stroke="${fill}" stroke-width="1.5"`) +
+        path(`M14 ${y - 21}a5 5 0 0 0 0 6M22 ${y - 21}a5 5 0 0 1 0 6M11 ${y - 23}a8 8 0 0 0 0 10M25 ${y - 23}a8 8 0 0 1 0 10`, 'none', 'class="detail" stroke="#ffd166"') +
+        path(`M4 ${y - 3}V${y - 6}H32V${y - 3}Z`, '#eef3ff', 'class="snow"'),
+    },
+    // A castle.
+    tls: {
+      wall: '#8f8a9c',
+      top: (y, n, fill) =>
+        path(`M3 ${y}V${y - 9}H8V${y - 5}H12V${y - 9}H16V${y - 5}H20V${y - 9}H24V${y - 5}H28V${y - 9}H33V${y}Z`, fill) +
+        path(`M3 ${y - 8}V${y - 10}H8V${y - 8}ZM12 ${y - 8}V${y - 10}H16V${y - 8}ZM20 ${y - 8}V${y - 10}H24V${y - 8}ZM28 ${y - 8}V${y - 10}H33V${y - 8}Z`, '#eef3ff', 'class="snow"'),
+    },
+    // Gables of an old town, each in its own colour.
+    languages: {
+      wall: '#b5446e',
+      walls: ['#b5446e', '#c9a03f', '#3f8f8a', '#7a5bb0'],
+      top: (y, n, fill) => rect(25, y - 14, 4, 12, '#7a3b31') + roof(n % 2 ? 0 : 2, y, fill),
+    },
+    // An observatory.
+    tests: {
+      wall: '#4f9d69',
+      top: (y, n, fill) =>
+        path(`M6 ${y}a12 12 0 0 1 24 0Z`, fill) +
+        path(`M19 ${y - 12}L26 ${y - 20}L29 ${y - 17}L23 ${y - 8}Z`, '#d9e4ea', 'class="detail"') +
+        path(`M8.5 ${y - 7}a12 12 0 0 1 10 -5l-1 3a10 10 0 0 0 -9 2Z`, '#eef3ff', 'class="snow"'),
+    },
+    // A library with columns.
+    docs: {
+      wall: '#c9b18a',
+      top: (y, n, fill) =>
+        path(`M2 ${y}V${y - 3}L18 ${y - 13}L34 ${y - 3}V${y}Z`, fill) +
+        path(`M7 ${y}V60M12 ${y}V60M24 ${y}V60M29 ${y}V60`, 'none', 'class="detail" stroke="#f4ead2" stroke-width="2"') +
+        path(`M2 ${y - 3}L18 ${y - 13}L34 ${y - 3}L18 ${y - 10}Z`, '#eef3ff', 'class="snow"'),
+    },
+    // A factory with a saw-tooth roof.
+    build: {
+      wall: '#9c5a45',
+      top: (y, n, fill) =>
+        rect(26, y - 20, 5, 16, '#d8c3a5') +
+        path(`M4 ${y}V${y - 9}L13 ${y - 3}V${y - 9}L22 ${y - 3}V${y - 9}L32 ${y - 3}V${y}Z`, fill) +
+        path(`M4 ${y - 9}L13 ${y - 3}L4 ${y - 6}ZM13 ${y - 9}L22 ${y - 3}L13 ${y - 6}ZM22 ${y - 9}L32 ${y - 3}L22 ${y - 6}Z`, '#eef3ff', 'class="snow"'),
+    },
+    other: { wall: '#a0648c', top: (y, n, fill) => roof(n % 3, y, fill) },
+  };
+
+  // The sign at a house: the type of the change, if its title names one.
+  const SIGNS = {
+    fix: ['#e5383b', 'M-2 -2L2 2M2 -2L-2 2'],
+    feature: ['#2b9348', 'M0 -2.6V2.6M-2.6 0H2.6'],
+    cleanup: ['#3a6ea5', 'M-2.6 0H2.6'],
+  };
+  const badge = (kind, x, y) =>
+    SIGNS[kind]
+      ? `<g transform="translate(${x} ${y})"><circle r="4.5" fill="${SIGNS[kind][0]}" stroke="#fff"/>${path(SIGNS[kind][1], 'none', 'stroke="#fff" stroke-width="1.5"')}</g>`
+      : '';
+
+  const event = (y, bulbs) => `
+    <g class="smoke">${`<circle cx="27" cy="${y - 14}" r="2.5"/>`.repeat(3)}</g>
+    <g class="bulbs">${bulbs.map((c, i) => `<circle cx="${6 + i * 6}" cy="${y + (i % 2 ? 3 : 1.5)}" r="2" fill="${c}"/>`).join('')}</g>
+    <g class="flag">${rect(5, y - 16, 1, 16, '#ddd')}${path(`M6 ${y - 16}h9l-2 3l2 3h-9Z`, '#ff3b3b')}</g>`;
+  const BULBS = ['#ff5c5c', '#7ee081', '#5cc8ff', '#ffd166', '#ff8ad8'];
+
   // Houses with people in them, waiting for a review.
-  const ready = (n) => {
-    const top = 34 - (n % 4) * 5;
-    const wall = WARM[n % WARM.length];
-    const bulbs = ['#ff5c5c', '#7ee081', '#5cc8ff', '#ffd166', '#ff8ad8'];
+  const ready = (n, quarter, kind) => {
+    const top = 34 - (n % 3) * 4;
+    const { wall, walls = [wall], top: landmark } = QUARTERS[quarter];
     return `
-      <g class="smoke"><circle cx="27" cy="${top - 14}" r="2.5"/><circle cx="27" cy="${top - 14}" r="2.5"/><circle cx="27" cy="${top - 14}" r="2.5"/></g>
-      ${rect(25, top - 12, 4, 12, '#7a3b31')}
-      ${rect(5, top, 26, 60 - top, wall)}
-      ${roof(n % 3, top, '#6d2f3a')}
+      ${rect(5, top, 26, 60 - top, walls[n % walls.length])}
+      ${landmark(top, n, '#5a2a3d')}
       ${light(9, top + 5)}${light(21, top + 5)}
       ${
         n % 3
@@ -59,27 +133,29 @@
           : `<svg x="21" y="${top + 5}" width="6" height="6"><g class="person"><circle cx="3" cy="2.6" r="1.5" fill="#5b3a29"/>${rect(1, 4, 4, 3, '#5b3a29')}</g></svg>`
       }
       ${rect(15, 50, 6, 10, '#4a2430')}
-      <g class="bulbs">${bulbs.map((c, i) => `<circle cx="${6 + i * 6}" cy="${top + (i % 2 ? 3 : 1.5)}" r="1.5" fill="${c}"/>`).join('')}</g>
-      <g class="flag">${rect(5, top - 16, 1, 16, '#ddd')}${path(`M6 ${top - 16}h9l-2 3l2 3h-9Z`, '#ff3b3b')}</g>`;
+      ${badge(kind, 18, 44)}
+      ${event(top, BULBS)}`;
   };
 
-  // A building site: a wall that grows, a scaffold, a worker, some cranes.
-  const draft = (n) => {
-    const top = 48 - (n % 3) * 6;
-    const crane = n % 4 === 0;
+  // A building site: a wall that grows under the plan of the house, a
+  // scaffold, and a worker or a crane.
+  const draft = (n, quarter, kind) => {
+    const top = 50 - (n % 3) * 4;
+    const plan = 32;
+    const { wall, walls = [wall], top: landmark } = QUARTERS[quarter];
     return `
-      ${rect(7, top, 22, 60 - top, '#7d86bd')}
-      ${path(`M7 ${top + 5}h22M7 ${top + 10}h22M14 ${top}v5M22 ${top}v5M18 ${top + 5}v5`, 'none', 'stroke="#5b6496"')}
+      <g class="plan">${landmark(plan, n, 'none')}${path(`M5 ${plan}V60M31 ${plan}V60`, 'none')}</g>
+      ${rect(7, top, 22, 60 - top, walls[n % walls.length])}
+      ${path(`M7 ${top + 5}h22M14 ${top}v5M22 ${top}v5M18 ${top + 5}v5`, 'none', 'stroke="#1a1d3a" stroke-opacity="0.4"')}
       ${path(`M4 ${top - 10}V60M32 ${top - 10}V60M3 ${top}H33`, 'none', 'stroke="#d9a441" stroke-width="1.5"')}
       ${path(`M3 ${top - 1}h30v-2h-30Z`, '#eef3ff', 'class="snow"')}
-      <g class="smoke"><circle cx="27" cy="${top - 6}" r="2.5"/><circle cx="27" cy="${top - 6}" r="2.5"/><circle cx="27" cy="${top - 6}" r="2.5"/></g>
-      <g class="bulbs">${WARM.map((c, i) => `<circle cx="${6 + i * 8}" cy="${top - 9}" r="1.5" fill="${c}"/>`).join('')}</g>
-      <g class="flag">${rect(4, top - 20, 1, 12, '#ddd')}${path(`M5 ${top - 20}h9l-2 3l2 3h-9Z`, '#ff3b3b')}</g>
       ${
-        crane
-          ? `${path('M29 4V60M4 6H35M29 4L12 6', 'none', 'stroke="#ffb703" stroke-width="1.5"')}<g class="load">${path('M9 6V18', 'none', 'stroke="#cfd3ea" stroke-width="0.75"')}${rect(6, 18, 6, 4, '#c8553d')}</g>`
-          : `<g>${rect(16, top - 6, 4, 6, '#2f6db3')}<circle cx="18" cy="${top - 8}" r="2" fill="#f2c79b"/>${path(`M15.5 ${top - 8.5}a2.5 2.5 0 0 1 5 0Z`, '#ffd166')}<g class="arm">${rect(10, top - 6, 7, 1.5, '#2f6db3')}${rect(9, top - 8, 2, 4, '#ddd')}</g></g>`
-      }`;
+        n % 4
+          ? `<g>${rect(16, top - 6, 4, 6, '#2f6db3')}<circle cx="18" cy="${top - 8}" r="2" fill="#f2c79b"/>${path(`M15.5 ${top - 8.5}a2.5 2.5 0 0 1 5 0Z`, '#ffd166')}<g class="arm">${rect(10, top - 6, 7, 1.5, '#2f6db3')}${rect(9, top - 8, 2, 4, '#ddd')}</g></g>`
+          : `${path('M29 4V60M4 6H35M29 4L12 6', 'none', 'stroke="#ffb703" stroke-width="1.5"')}<g class="load">${path('M9 6V18', 'none', 'stroke="#cfd3ea" stroke-width="0.75"')}${rect(6, 18, 6, 4, '#c8553d')}</g>`
+      }
+      ${badge(kind, 25, 55)}
+      ${event(top - 10, BULBS)}`;
   };
 
   // A garden where a house may stand one day.
@@ -111,28 +187,209 @@
   const CAR = (fill) =>
     `<svg viewBox="0 0 32 16" aria-hidden="true" focusable="false">${path('M2 11V7H8L11 2H22L26 7H30V11Z', fill)}${path('M12 3.5H16V7H10ZM17.5 3.5H21.5L24 7H17.5Z', '#cfe8ff')}<circle cx="9" cy="12" r="3" fill="#111"/><circle cx="24" cy="12" r="3" fill="#111"/><circle cx="30" cy="9" r="1" fill="#ffd166"/></svg>`;
 
+  // The same houses in three orders: by plan (the milestones, as the server
+  // sent them), by part of the server, and by type of the task.
+  const addViews = (city) => {
+    const legend = city.querySelector('.freeunit-legend');
+    const streets = [...city.querySelectorAll('.freeunit-street')];
+    const names = { plan: {}, part: {}, task: {} };
+    const homes = [];
+    streets.forEach((street, i) => {
+      names.plan[i] = street.dataset.name;
+      street.querySelectorAll('.freeunit-quarter').forEach((quarter) => {
+        if (quarter.dataset.done !== '0') {
+          return;
+        }
+        names.part[quarter.dataset.quarter] = quarter.dataset.name;
+        quarter.querySelectorAll('.freeunit-house').forEach((house) => {
+          homes.push({
+            house,
+            list: house.parentNode,
+            plan: String(i),
+            part: quarter.dataset.quarter,
+            task: house.dataset.marks.match(/kind-(\w+)/)[1],
+          });
+        });
+      });
+    });
+    legend.querySelectorAll('[data-mark^="kind-"]').forEach((line) => {
+      names.task[line.dataset.mark.slice(5)] = line.dataset.name;
+    });
+    const orders = {
+      plan: Object.keys(names.plan),
+      part: Object.keys(QUARTERS),
+      task: Object.keys(names.task),
+    };
+
+    const other = document.createElement('div');
+    streets.at(-1)?.after(other);
+    const element = (tag, className, text = '') => {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = text;
+      return node;
+    };
+    // The streets of a view, with the quarters inside by the second key.
+    const show = (view, inner) => {
+      other.replaceChildren();
+      streets.forEach((street) => {
+        street.hidden = view !== 'plan';
+      });
+      if (view === 'plan') {
+        homes.forEach(({ house, list }) => list.append(house));
+        return;
+      }
+      orders[view].forEach((key) => {
+        const here = homes.filter((home) => home[view] === key);
+        if (!here.length) {
+          return;
+        }
+        const street = element('div', 'freeunit-street');
+        street.append(element('h3', '', `${names[view][key]}: ${here.length}`));
+        orders[inner].forEach((second) => {
+          const group = here.filter((home) => home[inner] === second);
+          if (!group.length) {
+            return;
+          }
+          const color = view === 'part' ? key : second;
+          const quarter = element('div', `freeunit-quarter freeunit-quarter--${color}`);
+          const list = element('ul', '');
+          list.append(...group.map((home) => home.house));
+          quarter.append(element('h4', '', `${names[inner][second]}: ${group.length}`), list);
+          street.append(quarter);
+        });
+        other.append(street);
+      });
+    };
+
+    const bar = element('div', 'freeunit-views');
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', Drupal.t('Order of the houses'));
+    [
+      ['plan', 'part', Drupal.t('Plans: a street is a release')],
+      ['part', 'plan', Drupal.t('Components: a street is a part of the server')],
+      ['task', 'part', Drupal.t('Tasks: a street is a type of work')],
+    ].forEach(([view, inner, text], i) => {
+      const button = element('button', '', text);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(!i));
+      button.addEventListener('click', () => {
+        [...bar.children].forEach((one) =>
+          one.setAttribute('aria-pressed', String(one === button)),
+        );
+        show(view, inner);
+        city.dispatchEvent(new Event('freeunit:view'));
+      });
+      bar.append(button);
+    });
+    legend.before(bar);
+  };
+
+  // Turns the lines of the legend into filters. One works at a time.
+  const addFilters = (city) => {
+    const legend = city.querySelector('.freeunit-legend');
+    const houses = [...city.querySelectorAll('.freeunit-house[data-marks]')];
+    const result = document.createElement('p');
+    result.className = 'freeunit-result';
+    result.setAttribute('role', 'status');
+    const buttons = [];
+    let current = null;
+    const choose = (chosen) => {
+      current = chosen;
+      buttons.forEach((button) =>
+        button.setAttribute('aria-pressed', String(button === chosen)),
+      );
+      houses.forEach((house) =>
+        house.classList.toggle(
+          'is-dim',
+          Boolean(chosen) && !house.dataset.marks.split(' ').includes(chosen.dataset.mark),
+        ),
+      );
+      city.querySelectorAll('.freeunit-quarter').forEach((quarter) =>
+        quarter.classList.toggle(
+          'is-dim',
+          Boolean(chosen) && !quarter.querySelector('[data-marks]:not(.is-dim)'),
+        ),
+      );
+      result.textContent = chosen
+        ? Drupal.t('Lit: @count of @all houses. Press the same button again to light them all.', {
+            '@count': chosen.dataset.count,
+            '@all': houses.length,
+          })
+        : Drupal.t('All @all houses are lit. Press a line to light only its houses.', {
+            '@all': houses.length,
+          });
+    };
+    legend.querySelectorAll('[data-mark]').forEach((line) => {
+      const { mark, count } = line.dataset;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = line.textContent;
+      button.dataset.mark = mark;
+      button.dataset.count = count;
+      button.disabled = count === '0';
+      button.addEventListener('click', () =>
+        choose(button.getAttribute('aria-pressed') === 'true' ? null : button),
+      );
+      const [group, name] = mark.split(/-(.*)/);
+      let sample = '';
+      if (group === 'state') {
+        sample = { draft: draft(1, 'core'), ready: ready(1, 'core'), plot: plot(1) }[name];
+      } else if (group === 'is') {
+        sample = ready(1, 'other');
+      } else if (SIGNS[name]) {
+        sample = `<g transform="translate(18 40) scale(3.4)">${badge(name, 0, 0)}</g>`;
+      } else if (group === 'kind' && QUARTERS[name]) {
+        sample = ready(1, name);
+      }
+      if (sample) {
+        const picture = document.createElement('span');
+        picture.className = `freeunit-house freeunit-sample ${group === 'is' ? mark : ''}`;
+        draw(picture, sample);
+        button.prepend(picture);
+      }
+      line.replaceChildren(button);
+      buttons.push(button);
+    });
+    // On a small screen the legend would hide the city.
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = Drupal.t('What the houses mean, and filters');
+    details.open = window.matchMedia('(min-width: 48rem)').matches;
+    legend.before(details);
+    details.append(summary, legend);
+    details.after(result);
+    choose(null);
+    city.addEventListener('freeunit:view', () => choose(current));
+  };
+
   const build = (city) => {
     const streets = [...city.querySelectorAll('.freeunit-street')];
-    streets.forEach((street) => {
-      [...street.children].forEach((house, i) => {
-        const name = house.querySelector('a').textContent;
-        const n = Number(name.replace(/\D*(\d+).*/s, '$1')) || i;
-        if (house.classList.contains('freeunit-house--draft')) {
-          draw(house, draft(n));
-        } else if (house.classList.contains('freeunit-house--plot')) {
+    city.querySelectorAll('.freeunit-quarter').forEach((quarter) => {
+      const { quarter: name, done: finished } = quarter.dataset;
+      quarter.querySelectorAll('.freeunit-house').forEach((house, i) => {
+        const n = Number(house.textContent.replace(/\D*(\d+).*/s, '$1')) || i;
+        const kind = house.dataset.marks.match(/kind-(\w+)/)[1];
+        if (house.matches('.freeunit-house--draft')) {
+          draw(house, draft(n, name, kind));
+        } else if (house.matches('.freeunit-house--plot')) {
           draw(house, plot(n));
         } else {
-          draw(house, ready(n));
+          draw(house, ready(n, name, kind));
         }
       });
-      const count = Math.min(Number(street.dataset.done) || 0, 200);
-      for (let i = 0; i < count; i++) {
-        const house = document.createElement('li');
-        house.className = 'freeunit-house freeunit-house--done';
-        // The heading has the number already.
-        house.setAttribute('aria-hidden', 'true');
-        draw(house, done(i));
-        street.append(house);
+      const count = Math.min(Number(finished), 200);
+      if (count) {
+        // The name of the quarter has the number already.
+        const list = document.createElement('ul');
+        list.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < count; i++) {
+          const house = document.createElement('li');
+          house.className = 'freeunit-house freeunit-house--done';
+          draw(house, done(i));
+          list.append(house);
+        }
+        quarter.append(list);
       }
     });
     city.classList.add('is-drawn');
@@ -153,7 +410,7 @@
         // Where a car stands when nothing moves.
         car.style.left = `${i * 3}rem`;
       });
-      streets[0].after(road);
+      streets[0].before(road);
       const measure = () =>
         road.style.setProperty('--road', `${road.clientWidth + 20}px`);
       new ResizeObserver(measure).observe(road);
@@ -205,11 +462,11 @@
     sign.textContent = hint;
     const show = (event) => {
       const link = event.target.closest?.('.freeunit-house a');
-      sign.textContent = link ? link.textContent : hint;
+      sign.textContent = link ? link.title : hint;
     };
     city.addEventListener('mouseover', show);
     city.addEventListener('focusin', show);
-    [...city.querySelectorAll('.freeunit-street, .freeunit-road')].pop()?.after(sign);
+    city.append(sign);
   };
 
   Drupal.behaviors.freeunitCity = {
@@ -217,6 +474,8 @@
       const still = window.matchMedia('(prefers-reduced-motion: reduce)');
       once('freeunit-city', '.freeunit-city', context).forEach((city) => {
         build(city);
+        addViews(city);
+        addFilters(city);
         addSign(city);
         setSky(city);
 
@@ -244,7 +503,7 @@
         const parts = Object.entries(POSES).flatMap(([name, poses]) =>
           [
             ...city.querySelectorAll(
-              name === 'flag' ? '.is-broken .flag path' : `.freeunit-house .${name}`,
+              name === 'flag' ? '.is-broken .flag path' : `li.freeunit-house .${name}`,
             ),
           ].map((element) => ({ element, poses, pose: 0 })),
         );
