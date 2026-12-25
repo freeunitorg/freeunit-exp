@@ -8,6 +8,7 @@ should be considered experimental.
 * [`unitc`](#unitc)
 * [`unitctl`](#unitctl)
 * [`ddev`](#ddev)
+* [`drupal-module`](drupal-module/freeunit/README.md): a Drupal 12 module that shows the state of the server
 
 ---
 

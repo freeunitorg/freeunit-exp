@@ -1,0 +1,4 @@
+view freeunit status:
+  title: 'View the FreeUnit status'
+  description: 'See the names and the load of all applications of the server, and the scheduled runs of this site.'
+  restrict access: true

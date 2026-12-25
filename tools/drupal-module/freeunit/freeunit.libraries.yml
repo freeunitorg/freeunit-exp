@@ -1,0 +1,9 @@
+city:
+  css:
+    component:
+      css/city.css: {}
+  js:
+    js/city.js: {}
+  dependencies:
+    - core/drupal
+    - core/once

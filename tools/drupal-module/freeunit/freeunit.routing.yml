@@ -1,0 +1,7 @@
+freeunit.report:
+  path: '/admin/reports/freeunit'
+  defaults:
+    _controller: '\Drupal\freeunit\Controller\ReportController::page'
+    _title: 'FreeUnit'
+  requirements:
+    _permission: 'view freeunit status'

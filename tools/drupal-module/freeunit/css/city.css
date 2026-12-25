@@ -1,0 +1,487 @@
+/**
+ * @file
+ * The city: a list of links drawn as streets of houses.
+ *
+ * Without the script a house is a plain box. With it, city.js puts a drawing
+ * into each house, and the classes is-* turn its parts on.
+ */
+
+.freeunit-city {
+  --sky-top: #101736;
+  --sky-low: #3a3f73;
+  --snow: #eef3ff;
+  --ground: #6b7094;
+
+  position: relative;
+  overflow: clip;
+  padding: 1rem;
+  color: #f4f1de;
+  border-radius: 0.5rem;
+  background: linear-gradient(var(--sky-top), var(--sky-low) 40rem);
+}
+
+.freeunit-city.is-day {
+  --sky-top: #2a6f9e;
+  --sky-low: #1f5078;
+}
+
+.freeunit-city.is-dusk {
+  --sky-top: #3b2a5c;
+  --sky-low: #8a4152;
+}
+
+.freeunit-city h3 {
+  position: relative;
+  margin: 0.75rem 0 0;
+  color: inherit;
+  font-size: 1rem;
+}
+
+.freeunit-street {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.freeunit-street[hidden] {
+  display: none;
+}
+
+.freeunit-street > h3 {
+  width: 100%;
+}
+
+/* A quarter: its name on a sign, its houses on its own ground. */
+.freeunit-quarter {
+  --ground: #c8553d;
+
+  position: relative;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.25rem 0.5rem 0;
+  border-radius: 0.5rem 0.5rem 0 0;
+  background: rgb(255 255 255 / 0.07);
+}
+
+.freeunit-quarter--http {
+  --ground: #d98a3d;
+}
+
+.freeunit-quarter--tls {
+  --ground: #8f8a9c;
+}
+
+.freeunit-quarter--languages {
+  --ground: #b5446e;
+}
+
+.freeunit-quarter--tests {
+  --ground: #4f9d69;
+}
+
+.freeunit-quarter--docs {
+  --ground: #c9b18a;
+}
+
+.freeunit-quarter--build {
+  --ground: #9c5a45;
+}
+
+.freeunit-quarter--other {
+  --ground: #a0648c;
+}
+
+.freeunit-quarter--done {
+  --ground: #52609c;
+}
+
+.freeunit-quarter h4 {
+  margin: 0 0 0.75rem;
+  padding-inline-start: 0.5rem;
+  color: inherit;
+  border-inline-start: 0.375rem solid var(--ground);
+  font-size: 0.875rem;
+}
+
+.freeunit-city .freeunit-quarter ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  row-gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.freeunit-city .freeunit-house {
+  position: relative;
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 0.25rem solid var(--ground);
+}
+
+.freeunit-city.is-winter .freeunit-house {
+  box-shadow: inset 0 -0.125rem var(--snow);
+}
+
+.freeunit-house.is-dim > svg {
+  opacity: 0.15;
+}
+
+.freeunit-quarter.is-dim h4 {
+  opacity: 0.6;
+}
+
+.freeunit-house .plan * {
+  fill: none;
+  stroke: #cfd3ea;
+  stroke-dasharray: 2 1.5;
+  stroke-width: 0.75;
+}
+
+.freeunit-house .plan .detail,
+.freeunit-city.is-winter .plan .snow {
+  display: none;
+}
+
+.freeunit-views {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  max-width: calc(100% - 3.5rem);
+  margin-bottom: 0.75rem;
+}
+
+/* The legend explains the marks. The script turns its lines into filters. */
+.freeunit-legend h3 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 0.875rem;
+}
+
+.freeunit-city .freeunit-legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.freeunit-city .freeunit-legend li {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.freeunit-legend button,
+.freeunit-views button {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2.5rem;
+  margin: 0;
+  padding: 0.125rem 0.625rem;
+  cursor: pointer;
+  text-align: start;
+  color: #f4f1de;
+  border: 1px solid #8c93c9;
+  border-radius: 0.375rem;
+  background: #232a55;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.freeunit-legend button[aria-pressed="true"],
+.freeunit-views button[aria-pressed="true"] {
+  color: #1a1d3a;
+  border-color: #ffd166;
+  background: #ffd166;
+}
+
+.freeunit-legend button:disabled {
+  cursor: default;
+  color: #b9bdd8;
+  border-style: dashed;
+  background: #1a2047;
+}
+
+.freeunit-legend button:focus-visible,
+.freeunit-views button:focus-visible {
+  outline: 3px solid #fff;
+}
+
+.freeunit-city .freeunit-sample {
+  flex: none;
+  width: 1.35rem;
+  height: 2.25rem;
+  border: 0;
+  box-shadow: none;
+}
+
+.freeunit-sample.is-new .bulbs circle {
+  opacity: 1 !important;
+}
+
+/* What is done stands in the background. */
+.freeunit-city .freeunit-house--done {
+  width: 1.125rem;
+  height: 2.125rem;
+}
+
+.freeunit-city details {
+  position: relative;
+}
+
+.freeunit-city summary {
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.freeunit-result {
+  position: relative;
+  margin: 0.5rem 0;
+  font-weight: bold;
+}
+
+.freeunit-house a {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  text-indent: 200%;
+  white-space: nowrap;
+  inset: 0;
+}
+
+.freeunit-house a:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+}
+
+/* Plain boxes until the script has drawn the houses. */
+.freeunit-city:not(.is-drawn) .freeunit-house {
+  background: linear-gradient(#c8553d, #c8553d) center bottom / 70% 60% no-repeat;
+}
+
+.freeunit-city:not(.is-drawn) .freeunit-house--draft {
+  background-image: linear-gradient(#7d86bd, #7d86bd);
+  background-size: 70% 30%;
+}
+
+.freeunit-city:not(.is-drawn) .freeunit-house--plot {
+  background-image: linear-gradient(#6a994e, #6a994e);
+  background-size: 90% 15%;
+}
+
+.freeunit-house > svg {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+  transform-origin: bottom;
+  pointer-events: none;
+}
+
+.freeunit-house .light {
+  fill: #ffd166;
+  transition: fill 0.6s;
+}
+
+.freeunit-house .is-dark {
+  fill: #232a55;
+}
+
+.freeunit-city .snow,
+.freeunit-house .smoke,
+.freeunit-house .flag,
+.freeunit-house .bulbs {
+  display: none;
+}
+
+.freeunit-city.is-winter .snow,
+.freeunit-house.is-busy .smoke,
+.freeunit-house.is-broken .flag,
+.freeunit-house.is-new .bulbs {
+  display: inline;
+}
+
+.freeunit-house .smoke circle {
+  opacity: 0.6;
+  fill: #dfe3f5;
+}
+
+.freeunit-house .smoke circle:nth-child(2) {
+  transform: translate(2px, -6px);
+}
+
+.freeunit-house .smoke circle:nth-child(3) {
+  transform: translate(4px, -12px);
+}
+
+.freeunit-house .arm {
+  transform-origin: right bottom;
+  transform-box: fill-box;
+}
+
+.freeunit-house .tree {
+  transform-origin: bottom;
+  transform-box: fill-box;
+}
+
+.freeunit-house .bulbs.is-odd circle:nth-child(odd),
+.freeunit-house .bulbs:not(.is-odd) circle:nth-child(even) {
+  opacity: 0.25;
+}
+
+/* The road takes the traffic of the server. */
+.freeunit-road {
+  position: relative;
+  overflow: hidden;
+  height: 1.25rem;
+  border-radius: 0 0 0.25rem 0.25rem;
+  background:
+    repeating-linear-gradient(90deg, #cfd3ea 0 0.75rem, transparent 0.75rem 2rem) 0 50% / 100% 2px no-repeat,
+    #2b2f4f;
+}
+
+.freeunit-road svg {
+  position: absolute;
+  bottom: 0.0625rem;
+  left: 0;
+  width: 2rem;
+  height: 1rem;
+}
+
+.freeunit-spark {
+  position: absolute;
+  width: 0.25rem;
+  height: 0.25rem;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.freeunit-star {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  opacity: 0.7;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.is-day .freeunit-star {
+  display: none;
+}
+
+.freeunit-flake {
+  position: absolute;
+  top: -0.5rem;
+  display: none;
+  width: 0.25rem;
+  height: 0.25rem;
+  opacity: 0.8;
+  border-radius: 50%;
+  background: #fff;
+  pointer-events: none;
+}
+
+/* The sign names the house under the pointer or the focus. */
+.freeunit-sign {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  overflow: hidden;
+  min-height: 1.5em;
+  margin: 0.75rem -1rem -1rem;
+  padding: 0.5rem 1rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: #101736;
+  font-weight: bold;
+}
+
+.freeunit-city button.freeunit-pause {
+  position: absolute;
+  z-index: 2;
+  top: 0.5rem;
+  right: 0.5rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+  color: inherit;
+  border: 1px solid currentcolor;
+  border-radius: 0.25rem;
+  background: #101736;
+}
+
+/*
+ * What glides, for people who did not ask for less movement. The script moves
+ * the small parts of the houses, pose by pose.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .freeunit-city.is-winter .freeunit-flake {
+    display: block;
+    animation: freeunit-fall linear infinite;
+    will-change: transform;
+  }
+
+  .freeunit-house:hover > svg,
+  .freeunit-house:focus-within > svg {
+    animation: freeunit-hop 0.5s ease-out;
+  }
+
+  .freeunit-road svg {
+    animation: freeunit-drive linear infinite;
+    will-change: transform;
+  }
+
+  .freeunit-spark {
+    animation: freeunit-burst 1.4s ease-out forwards;
+  }
+
+  .freeunit-city.is-paused *,
+  .freeunit-city.is-away * {
+    animation-play-state: paused !important;
+  }
+}
+
+@keyframes freeunit-fall {
+  to {
+    transform: translate(2rem, 60rem);
+  }
+}
+
+@keyframes freeunit-hop {
+  30% {
+    transform: scale(1.06, 0.92);
+  }
+
+  60% {
+    transform: scale(0.96, 1.1);
+  }
+}
+
+@keyframes freeunit-drive {
+  from {
+    transform: translateX(-3rem);
+  }
+
+  to {
+    transform: translateX(var(--road, 60rem));
+  }
+}
+
+@keyframes freeunit-burst {
+  to {
+    transform: translate(var(--x), var(--y));
+    opacity: 0;
+  }
+}
