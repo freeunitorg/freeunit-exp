@@ -6,3 +6,6 @@ pkg/**	export-ignore
 docs/*.*	export-ignore
 docs/Makefile	export-ignore
 docs/unit-openapi.yaml	-export-ignore
+
+# A patch keeps the spaces of its context lines.
+*.patch	-whitespace
