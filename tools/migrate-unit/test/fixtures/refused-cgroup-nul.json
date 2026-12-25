@@ -1,0 +1,18 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "applications/app"
+        }
+    },
+    "applications": {
+        "app": {
+            "type": "php",
+            "root": "/var/www/app/web",
+            "isolation": {
+                "cgroup": {
+                    "path": "/apps/a\u0000b"
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,83 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes/main"
+        },
+        "127.0.0.1:18081": {
+            "pass": "routes/$host"
+        }
+    },
+    "routes": {
+        "main": [
+            {
+                "match": {
+                    "host": "münchen.example",
+                    "uri": "/old/*"
+                },
+                "action": {
+                    "rewrite": "/new$uri",
+                    "pass": "applications/shop/direct"
+                }
+            },
+            {
+                "match": {
+                    "uri": "/r"
+                },
+                "action": {
+                    "rewrite": "$arg_to",
+                    "return": 204
+                }
+            },
+            {
+                "match": {
+                    "uri": "/keep"
+                },
+                "action": {
+                    "rewrite": "/index.php?from=$request_uri",
+                    "return": 204
+                }
+            },
+            {
+                "action": {
+                    "share": "/var/www/app/web$uri",
+                    "types": [
+                        "image/*",
+                        "!text/x-php"
+                    ],
+                    "fallback": {
+                        "pass": "applications/shop/index"
+                    }
+                }
+            }
+        ],
+        "www.example.com": [
+            {
+                "action": {
+                    "return": 301,
+                    "location": "https://example.com$request_uri"
+                }
+            }
+        ]
+    },
+    "applications": {
+        "shop": {
+            "type": "php",
+            "limits": {
+                "timeout": 60
+            },
+            "targets": {
+                "direct": {
+                    "root": "/var/www/app/web"
+                },
+                "index": {
+                    "root": "/var/www/app/web",
+                    "script": "index.php"
+                }
+            }
+        }
+    },
+    "access_log": {
+        "path": "/tmp/unit2freeunit-access.log",
+        "format": "$remote_addr $header_authorization"
+    }
+}

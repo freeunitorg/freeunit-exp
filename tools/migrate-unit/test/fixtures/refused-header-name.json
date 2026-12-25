@@ -1,0 +1,22 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes/main"
+        }
+    },
+    "routes": {
+        "main": [
+            {
+                "action": {
+                    "share": "/var/www/app/web$uri",
+                    "fallback": {
+                        "return": 404,
+                        "response_headers": {
+                            "X Cache": "no"
+                        }
+                    }
+                }
+            }
+        ]
+    }
+}

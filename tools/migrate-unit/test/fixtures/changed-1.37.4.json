@@ -1,0 +1,59 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes"
+        }
+    },
+    "routes": [
+        {
+            "match": {
+                "source": [
+                    "10.0.0/8",
+                    "!192.168.0.0/16",
+                    "0/0"
+                ],
+                "arguments": {
+                    "q": "~\\x{e9}t\\x{e9}"
+                }
+            },
+            "action": {
+                "return": 403
+            }
+        },
+        {
+            "match": {
+                "uri": [
+                    "/a",
+                    "!~[\\x80-\\xff]",
+                    "~\\\\x80|\\x7f"
+                ]
+            },
+            "action": {
+                "proxy": "http://127.0.0.1:18999"
+            }
+        },
+        {
+            "action": {
+                "share": "/var/www/app/web$uri",
+                "response_headers": {
+                    "X-Frame-Options": "DENY"
+                },
+                "fallback": {
+                    "pass": "applications/app"
+                }
+            }
+        }
+    ],
+    "applications": {
+        "app": {
+            "type": "php",
+            "root": "/var/www/app/web"
+        }
+    },
+    "settings": {
+        "listen_threads": 2,
+        "http": {
+            "idle_timeout": 30
+        }
+    }
+}

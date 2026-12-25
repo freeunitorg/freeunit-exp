@@ -1,0 +1,15 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes"
+        }
+    },
+    "routes": [
+        {
+            "action": {
+                "share": "/var/www/app/web$uri",
+                "index": "a\u0000b"
+            }
+        }
+    ]
+}
