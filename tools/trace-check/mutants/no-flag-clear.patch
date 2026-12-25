@@ -1,0 +1,15 @@
+--- a/src/nxt_app_queue.h
++++ b/src/nxt_app_queue.h
+@@ -172,11 +172,7 @@
+      * routers (e.g. an application rebuilt against this libunit run by an
+      * older router that still gates notifications with q->notified).
+      */
+-    NXT_FT_BEGIN(ft);
+-
+-    (void) nxt_atomic_cmp_set(&q->notified, 1, 0);
+-
+-    NXT_FT_END(ft, "W_Clr", 0, 0);
++    (void) q;
+ }
+ 
+ 

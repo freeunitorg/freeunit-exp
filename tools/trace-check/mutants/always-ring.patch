@@ -1,0 +1,11 @@
+--- a/src/nxt_router.c
++++ b/src/nxt_router.c
+@@ -10359,6 +10359,8 @@
+          * keep dequeuing ahead of their doorbells.  The test and the send
+          * share one port->write_mutex critical section.
+          */
++        notify = 1;
++
+         NXT_FT_BEGIN(ft);
+ 
+         if (notify != 0 && port->id == NXT_SHARED_PORT_ID) {
