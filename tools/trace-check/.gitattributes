@@ -1,0 +1,2 @@
+# A patch has a space on each empty context line.
+*.patch -whitespace

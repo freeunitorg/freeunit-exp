@@ -1,0 +1,260 @@
+diff --git a/src/nxt_app_queue.h b/src/nxt_app_queue.h
+index 53c980d5..8e279dee 100644
+--- a/src/nxt_app_queue.h
++++ b/src/nxt_app_queue.h
+@@ -9,6 +9,7 @@
+ 
+ #include <nxt_app_nncq.h>
+ #include <nxt_usdt.h>
++#include <nxt_formal_trace.h>
+ 
+ 
+ /* Using Numeric Naive Circular Queue as a backend. */
+@@ -101,6 +102,8 @@ nxt_app_queue_send_bound(nxt_app_queue_t volatile *q, const void *p,
+         depth_bound = 1;
+     }
+ 
++    NXT_FT_BEGIN(ft);
++
+     i = nxt_app_nncq_dequeue(&q->free_items);
+     if (i == nxt_app_nncq_empty(&q->free_items)) {
+         return NXT_AGAIN;
+@@ -112,10 +115,13 @@ nxt_app_queue_send_bound(nxt_app_queue_t volatile *q, const void *p,
+     nxt_memcpy(qi->data, p, size);
+     nxt_atomic_store(&qi->tracking, tracking);
+     *cookie = i;
++    NXT_FT_END(ft, "R_Alloc", tracking, i);
+ 
+     /* Before the enqueue: a worker can dequeue as soon as the slot is in. */
+     NXT_USDT(queue__enqueue, i, tracking);
+ 
++    NXT_FT_RESTART(ft);
++
+     if (nxt_slow_path(nxt_app_nncq_enqueue_pos(&q->queue, i, &t) != NXT_OK)) {
+         NXT_USDT(queue__enqueue__fail, i, tracking);
+ 
+@@ -124,6 +130,9 @@ nxt_app_queue_send_bound(nxt_app_queue_t volatile *q, const void *p,
+         return NXT_ERROR;
+     }
+ 
++    NXT_FT_END(ft, "R_Enqueue", tracking, i);
++    NXT_FT_RESTART(ft);
++
+     if (depth_bound == 1) {
+         /*
+          * One reader: coalesce on the flag, ring only until the reader
+@@ -137,6 +146,8 @@ nxt_app_queue_send_bound(nxt_app_queue_t volatile *q, const void *p,
+         n = nxt_app_queue_notify_decision(pos, depth_bound);
+     }
+ 
++    NXT_FT_END(ft, "R_Decide", tracking, n);
++
+     if (notify != NULL) {
+         *notify = n;
+     }
+@@ -161,7 +172,11 @@ nxt_app_queue_notification_received(nxt_app_queue_t volatile *q)
+      * routers (e.g. an application rebuilt against this libunit run by an
+      * older router that still gates notifications with q->notified).
+      */
++    NXT_FT_BEGIN(ft);
++
+     (void) nxt_atomic_cmp_set(&q->notified, 1, 0);
++
++    NXT_FT_END(ft, "W_Clr", 0, 0);
+ }
+ 
+ 
+@@ -215,9 +230,12 @@ nxt_app_queue_recv_claim(nxt_app_queue_t volatile *q, void *p,
+     nxt_app_queue_item_t   *qi;
+     nxt_app_nncq_atomic_t  i;
+ 
++    NXT_FT_BEGIN(ft);
++
+     i = nxt_app_nncq_dequeue(&q->queue);
+     if (i == nxt_app_nncq_empty(&q->queue)) {
+         *cookie = 0;
++        NXT_FT_END(ft, "W_Dequeue", -1, 0);
+ 
+         if (claimed != NULL) {
+             *claimed = 0;
+@@ -226,6 +244,8 @@ nxt_app_queue_recv_claim(nxt_app_queue_t volatile *q, void *p,
+         return -1;
+     }
+ 
++    NXT_FT_END(ft, "W_Dequeue", i, 0);
++
+     qi = (nxt_app_queue_item_t *) &q->items[i];
+ 
+     /*
+@@ -250,7 +270,9 @@ nxt_app_queue_recv_claim(nxt_app_queue_t volatile *q, void *p,
+ 
+         if (size >= sizeof(uint32_t)) {
+             nxt_memcpy(&tracking, p, sizeof(uint32_t));
++            NXT_FT_RESTART(ft);
+             *claimed = nxt_atomic_cmp_set(&qi->tracking, tracking, 0);
++            NXT_FT_END(ft, "W_Claim", tracking, *claimed);
+         }
+     }
+ 
+@@ -262,7 +284,9 @@ nxt_app_queue_recv_claim(nxt_app_queue_t volatile *q, void *p,
+     NXT_APP_QUEUE_TEST_CLAIM_HOOK(q, i);
+ #endif
+ 
++    NXT_FT_RESTART(ft);
+     (void) nxt_app_nncq_enqueue(&q->free_items, i);
++    NXT_FT_END(ft, "W_Free", i, 0);
+ 
+     /*
+      * Re-arm the one-reader doorbell once the queue is drained, whether or
+@@ -275,7 +299,9 @@ nxt_app_queue_recv_claim(nxt_app_queue_t volatile *q, void *p,
+      * read), so that item is still found.
+      */
+     if (nxt_app_queue_depth(q) == 0) {
++        NXT_FT_RESTART(ft);
+         (void) nxt_atomic_cmp_set(&q->notified, 1, 0);
++        NXT_FT_END(ft, "W_Unflag", 0, 0);
+     }
+ 
+     return size;
+diff --git a/src/nxt_formal_trace.h b/src/nxt_formal_trace.h
+new file mode 100644
+index 00000000..f82db9cf
+--- /dev/null
++++ b/src/nxt_formal_trace.h
+@@ -0,0 +1,81 @@
++/*
++ * Event log for TLA+ trace validation (freeunit-exp#166).  Off by default:
++ * without -DNXT_FORMAL_TRACE=1 every macro here expands to nothing.
++ *
++ * One line per step on shared memory or a socket:
++ *
++ *     <start ns> <end ns> <pid> <event> <a> <b>
++ *
++ * The step is somewhere between the two CLOCK_MONOTONIC readings, so the
++ * checker orders two events only when their intervals do not overlap.  The
++ * log holds no payload.  The file name is in the NXT_FORMAL_TRACE variable.
++ */
++
++#ifndef _NXT_FORMAL_TRACE_H_INCLUDED_
++#define _NXT_FORMAL_TRACE_H_INCLUDED_
++
++
++#if (NXT_FORMAL_TRACE)
++
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <time.h>
++#include <unistd.h>
++
++
++static inline unsigned long long
++nxt_ft_now(void)
++{
++    struct timespec  ts;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++
++    return ts.tv_sec * 1000000000ULL + ts.tv_nsec;
++}
++
++
++static inline void
++nxt_ft_log(unsigned long long start, const char *event, long a, long b)
++{
++    int          n;
++    char         line[160];
++    const char   *path;
++    static int   fd = -2;
++    unsigned long long  end;
++
++    end = nxt_ft_now();
++
++    if (fd == -2) {
++        path = getenv("NXT_FORMAL_TRACE");
++        fd = (path != NULL)
++             ? open(path, O_WRONLY | O_APPEND | O_CLOEXEC) : -1;
++    }
++
++    if (fd < 0) {
++        return;
++    }
++
++    n = snprintf(line, sizeof(line), "%llu %llu %d %s %ld %ld\n",
++                 start, end, (int) getpid(), event, a, b);
++
++    if (write(fd, line, n) != n) {
++        fd = -1;
++    }
++}
++
++
++#define NXT_FT_BEGIN(t)          unsigned long long t = nxt_ft_now()
++#define NXT_FT_RESTART(t)        t = nxt_ft_now()
++#define NXT_FT_END(t, ev, a, b)  nxt_ft_log(t, ev, a, b)
++
++#else
++
++#define NXT_FT_BEGIN(t)
++#define NXT_FT_RESTART(t)
++#define NXT_FT_END(t, ev, a, b)
++
++#endif
++
++
++#endif /* _NXT_FORMAL_TRACE_H_INCLUDED_ */
+diff --git a/src/nxt_router.c b/src/nxt_router.c
+index 0a4f1824..883b9d1f 100644
+--- a/src/nxt_router.c
++++ b/src/nxt_router.c
+@@ -10359,6 +10359,8 @@ nxt_router_app_queue_send(nxt_task_t *task,
+          * keep dequeuing ahead of their doorbells.  The test and the send
+          * share one port->write_mutex critical section.
+          */
++        NXT_FT_BEGIN(ft);
++
+         if (notify != 0 && port->id == NXT_SHARED_PORT_ID) {
+             if (nxt_port_socket_doorbell(task, port, req_rpc_data->stream,
+                                          reply_port->id)
+@@ -10375,6 +10377,10 @@ nxt_router_app_queue_send(nxt_task_t *task,
+                                          reply_port->id, NULL);
+         }
+ 
++        if (notify != 0) {
++            NXT_FT_END(ft, "R_Ring", req_rpc_data->stream, 0);
++        }
++
+         if (notify == 0) {
+             /*
+              * No doorbell: the item landed at or beyond depth_bound, the
+diff --git a/src/nxt_unit.c b/src/nxt_unit.c
+index 59b3f655..44aba9cd 100644
+--- a/src/nxt_unit.c
++++ b/src/nxt_unit.c
+@@ -7039,6 +7039,9 @@ nxt_unit_read_buf(nxt_unit_ctx_t *ctx, nxt_unit_read_buf_t *rbuf)
+     nevents = poll(fds, nfds, timeout);
+ 
+     if (nxt_slow_path(nevents == 0)) {
++        NXT_FT_BEGIN(ft);
++        NXT_FT_END(ft, "W_PollTimeout", 0, 0);
++
+         if (ctx_impl->detached_retries == 0) {
+             goto retry;
+         }
+@@ -9560,11 +9563,16 @@ nxt_unit_shared_port_recv(nxt_unit_ctx_t *ctx, nxt_unit_port_t *port,
+             }
+         }
+ 
++        NXT_FT_BEGIN(ft);
++
+         res = nxt_unit_port_recv(ctx, port, rbuf);
+         if (nxt_slow_path(res == NXT_UNIT_ERROR)) {
+             return NXT_UNIT_ERROR;
+         }
+ 
++        NXT_FT_END(ft, "W_Recv",
++                   res == NXT_UNIT_OK && nxt_unit_is_read_queue(rbuf), 0);
++
+         /*
+          * A READ_QUEUE is a doorbell, not a message: consume it and
+          * "goto retry" to re-check the queue.  A request enqueued without

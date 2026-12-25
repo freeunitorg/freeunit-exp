@@ -1,0 +1,23 @@
+--- a/src/nxt_app_queue.h
++++ b/src/nxt_app_queue.h
+@@ -265,6 +265,10 @@
+     nxt_memcpy(p, qi->data, size);
+     *cookie = i;
+ 
++    NXT_FT_RESTART(ft);
++    (void) nxt_app_nncq_enqueue(&q->free_items, i);
++    NXT_FT_END(ft, "W_Free", i, 0);
++
+     if (claimed != NULL) {
+         *claimed = 0;
+ 
+@@ -284,9 +288,6 @@
+     NXT_APP_QUEUE_TEST_CLAIM_HOOK(q, i);
+ #endif
+ 
+-    NXT_FT_RESTART(ft);
+-    (void) nxt_app_nncq_enqueue(&q->free_items, i);
+-    NXT_FT_END(ft, "W_Free", i, 0);
+ 
+     /*
+      * Re-arm the one-reader doorbell once the queue is drained, whether or
