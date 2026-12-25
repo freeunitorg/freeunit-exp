@@ -1,0 +1,21 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes"
+        }
+    },
+    "routes": [
+        {
+            "action": {
+                "return": 200
+            }
+        }
+    ],
+    "settings": {
+        "http": {
+            "websocket": {
+                "read_timeout": -5
+            }
+        }
+    }
+}

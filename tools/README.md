@@ -8,6 +8,7 @@ should be considered experimental.
 * [`unitc`](#unitc)
 * [`unitctl`](#unitctl)
 * [`ddev`](#ddev)
+* [`migrate-unit`](#migrate-unit)
 
 ---
 
@@ -126,3 +127,11 @@ FreeUnit replaces nginx and php-fpm in the DDEV web container. See
 [ddev/README.md](ddev/README.md).
 
 ---
+
+## migrate-unit
+
+### Lists what changes for an NGINX Unit config in FreeUnit
+
+`unit2freeunit` reads a config of NGINX Unit and lists refused values, changed
+defaults and changed behaviour. See
+[migrate-unit/README.md](migrate-unit/README.md).

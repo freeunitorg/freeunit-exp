@@ -1,0 +1,46 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes"
+        }
+    },
+    "routes": [
+        {
+            "match": {
+                "host": [
+                    "example.com",
+                    "~^www\\."
+                ]
+            },
+            "action": {
+                "rewrite": "/index.php",
+                "pass": "applications/app"
+            }
+        },
+        {
+            "action": {
+                "share": "/var/www/app/web$uri",
+                "response_headers": {
+                    "X-Frame-Options": "DENY",
+                    "X-Old": null
+                }
+            }
+        }
+    ],
+    "applications": {
+        "app": {
+            "type": "php",
+            "root": "/var/www/app/web",
+            "limits": {
+                "requests": 500
+            },
+            "working_directory": "/var/www/app/web"
+        }
+    },
+    "settings": {
+        "listen_threads": 2,
+        "http": {
+            "idle_timeout": 30
+        }
+    }
+}

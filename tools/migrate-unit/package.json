@@ -1,0 +1,18 @@
+{
+  "name": "unit2freeunit",
+  "version": "0.1.0",
+  "description": "List what changes for an NGINX Unit config in FreeUnit",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "unit2freeunit": "bin/unit2freeunit.mjs"
+  },
+  "exports": "./src/check.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
