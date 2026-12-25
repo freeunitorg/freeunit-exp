@@ -1,0 +1,1109 @@
+From 150a8904b5d1dee812f6a8b330741065caf819de Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:51:16 +0000
+Subject: [PATCH] Bring back the unit variation on FreeUnit
+
+NGINX archived NGINX Unit in October 2025, so v4.1.0 removed the unit
+variation. FreeUnit is a community fork that continues it with regular
+releases and current PHP versions.
+
+Build the variation from FreeUnit on Debian for PHP 8.3 to 8.6. It takes
+the settings the other web server variations share, such as SSL_MODE,
+SSL_CERTIFICATE_FILE and TRUSTED_PROXY, and blocks the same paths.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012zAajkGuVMWjsz9MG58vNh
+---
+ .oss-scanner/Dockerfile                       |  13 ++
+ .oss-scanner/run-variation                    |   2 +
+ README.md                                     |   2 +-
+ .../app/components/content/EnvVarExplorer.vue |   2 +-
+ docs/content/data/commands.yml                |   2 +-
+ docs/content/data/env-vars.yml                |  50 ++++++
+ .../1.getting-started/5.choosing-an-image.md  |   8 +-
+ docs/content/docs/2.image-variations/unit.md  |  47 ++++-
+ .../2.configuring-ssl.md                      |   5 +-
+ .../3.health-checks.md                        |   3 +-
+ .../4.configuring-trusted-proxies.md          |   3 +-
+ .../docs/6.upgrading/3.upgrade-to-v4.md       |   2 +-
+ scripts/conf/php-versions-base-config.yml     |  10 ++
+ scripts/test-image.sh                         |   5 +-
+ scripts/tests/image/lib.sh                    |   1 +
+ scripts/tests/image/unit.sh                   |  36 ++++
+ .../bin/docker-php-serversideup-entrypoint    |   2 +-
+ ...cker-php-serversideup-set-file-permissions |  18 +-
+ src/variations/unit/Dockerfile                | 168 ++++++++++++++++++
+ .../unit/etc/entrypoint.d/10-init-unit.sh     | 105 +++++++++++
+ .../unit/etc/unit/config.json.template        |  99 +++++++++++
+ .../unit/etc/unit/ssl-mode/full.json.template |  11 ++
+ .../etc/unit/ssl-mode/mixed.json.template     |  11 ++
+ .../unit/etc/unit/ssl-mode/off.json.template  |   4 +
+ .../etc/unit/trusted-proxy/cloudflare.json    |  34 ++++
+ .../unit/etc/unit/trusted-proxy/local.json    |  12 ++
+ .../unit/etc/unit/trusted-proxy/off.json      |   0
+ .../unit/etc/unit/trusted-proxy/sucuri.json   |  17 ++
+ 28 files changed, 648 insertions(+), 24 deletions(-)
+ create mode 100644 scripts/tests/image/unit.sh
+ create mode 100644 src/variations/unit/Dockerfile
+ create mode 100644 src/variations/unit/etc/entrypoint.d/10-init-unit.sh
+ create mode 100644 src/variations/unit/etc/unit/config.json.template
+ create mode 100644 src/variations/unit/etc/unit/ssl-mode/full.json.template
+ create mode 100644 src/variations/unit/etc/unit/ssl-mode/mixed.json.template
+ create mode 100644 src/variations/unit/etc/unit/ssl-mode/off.json.template
+ create mode 100644 src/variations/unit/etc/unit/trusted-proxy/cloudflare.json
+ create mode 100644 src/variations/unit/etc/unit/trusted-proxy/local.json
+ create mode 100644 src/variations/unit/etc/unit/trusted-proxy/off.json
+ create mode 100644 src/variations/unit/etc/unit/trusted-proxy/sucuri.json
+
+diff --git a/.oss-scanner/Dockerfile b/.oss-scanner/Dockerfile
+index ab748e6..bafcc37 100644
+--- a/.oss-scanner/Dockerfile
++++ b/.oss-scanner/Dockerfile
+@@ -35,6 +35,11 @@ COPY src/common/ /
+ COPY src/utilities-webservers/ /
+ COPY src/variations/frankenphp/etc/frankenphp/ /etc/frankenphp/
+ 
++FROM scratch AS overlay-unit
++COPY src/common/ /
++COPY src/utilities-webservers/ /
++COPY src/variations/unit/etc/ /etc/
++
+ ##########
+ # One runnable root filesystem per variation. /etc/oss-scanner.env keeps each image's
+ # ENV defaults, which .oss-scanner/run-variation loads.
+@@ -67,6 +72,13 @@ COPY --from=laravel /var/www/html /var/www/html
+ RUN docker-php-serversideup-set-file-permissions --owner www-data:www-data --service nginx && \
+     export -p | grep -Ev '^export (HOME|HOSTNAME|PWD|SHLVL)=' > /etc/oss-scanner.env
+ 
++FROM serversideup/php:${PHP_VERSION}-unit AS unit
++USER root
++COPY --chmod=755 --from=overlay-unit / /
++COPY --from=laravel /var/www/html /var/www/html
++RUN docker-php-serversideup-set-file-permissions --owner www-data:www-data --service unit && \
++    export -p | grep -Ev '^export (HOME|HOSTNAME|PWD|SHLVL)=' > /etc/oss-scanner.env
++
+ ##########
+ # Scan image: fpm-nginx at /, the other variations under /variations, the checkout at /src
+ ##########
+@@ -74,6 +86,7 @@ FROM fpm-nginx
+ COPY --from=fpm-apache / /variations/fpm-apache/
+ COPY --from=frankenphp / /variations/frankenphp/
+ COPY --from=fpm-nginx-alpine / /variations/fpm-nginx-alpine/
++COPY --from=unit / /variations/unit/
+ RUN ln -s / /variations/fpm-nginx && \
+     docker-php-serversideup-dep-install-debian jq shellcheck
+ 
+diff --git a/.oss-scanner/run-variation b/.oss-scanner/run-variation
+index ab32557..f831627 100755
+--- a/.oss-scanner/run-variation
++++ b/.oss-scanner/run-variation
+@@ -36,6 +36,8 @@ start_in_image='
+     if [ $# -eq 0 ]; then
+         if command -v frankenphp >/dev/null 2>&1; then
+             set -- frankenphp run --config /etc/frankenphp/Caddyfile --adapter caddyfile
++        elif command -v unitd >/dev/null 2>&1; then
++            set -- unitd --no-daemon
+         else
+             set -- /init
+         fi
+diff --git a/README.md b/README.md
+index 5697118..dbf74a2 100644
+--- a/README.md
++++ b/README.md
+@@ -103,7 +103,7 @@ We support **PHP 8.2 through 8.6** with both **Debian** and **Alpine** base imag
+ | fpm-apache | **Debian Based**<br>[![serversideup/php:8.6-fpm-apache](https://img.shields.io/docker/image-size/serversideup/php/8.6-fpm-apache?label=serversideup%2Fphp%3A8.6-fpm-apache)](https://hub.docker.com/r/serversideup/php/tags?name=8.6-fpm-apache&page=1&ordering=-name)<br>[![serversideup/php:8.5-fpm-apache](https://img.shields.io/docker/image-size/serversideup/php/8.5-fpm-apache?label=serversideup%2Fphp%3A8.5-fpm-apache)](https://hub.docker.com/r/serversideup/php/tags?name=8.5-fpm-apache&page=1&ordering=-name)<br>[![serversideup/php:8.4-fpm-apache](https://img.shields.io/docker/image-size/serversideup/php/8.4-fpm-apache?label=serversideup%2Fphp%3A8.4-fpm-apache)](https://hub.docker.com/r/serversideup/php/tags?name=8.4-fpm-apache&page=1&ordering=-name)<br>[![serversideup/php:8.3-fpm-apache](https://img.shields.io/docker/image-size/serversideup/php/8.3-fpm-apache?label=serversideup%2Fphp%3A8.3-fpm-apache)](https://hub.docker.com/r/serversideup/php/tags?name=8.3-fpm-apache&page=1&ordering=-name)<br>[![serversideup/php:8.2-fpm-apache](https://img.shields.io/docker/image-size/serversideup/php/8.2-fpm-apache?label=serversideup%2Fphp%3A8.2-fpm-apache)](https://hub.docker.com/r/serversideup/php/tags?name=8.2-fpm-apache&page=1&ordering=-name) |
+ | fpm-nginx | **Debian Based**<br>[![serversideup/php:8.6-fpm-nginx](https://img.shields.io/docker/image-size/serversideup/php/8.6-fpm-nginx?label=serversideup%2Fphp%3A8.6-fpm-nginx)](https://hub.docker.com/r/serversideup/php/tags?name=8.6-fpm-nginx&page=1&ordering=-name)<br>[![serversideup/php:8.5-fpm-nginx](https://img.shields.io/docker/image-size/serversideup/php/8.5-fpm-nginx?label=serversideup%2Fphp%3A8.5-fpm-nginx)](https://hub.docker.com/r/serversideup/php/tags?name=8.5-fpm-nginx&page=1&ordering=-name)<br>[![serversideup/php:8.4-fpm-nginx](https://img.shields.io/docker/image-size/serversideup/php/8.4-fpm-nginx?label=serversideup%2Fphp%3A8.4-fpm-nginx)](https://hub.docker.com/r/serversideup/php/tags?name=8.4-fpm-nginx&page=1&ordering=-name)<br>[![serversideup/php:8.3-fpm-nginx](https://img.shields.io/docker/image-size/serversideup/php/8.3-fpm-nginx?label=serversideup%2Fphp%3A8.3-fpm-nginx)](https://hub.docker.com/r/serversideup/php/tags?name=8.3-fpm-nginx&page=1&ordering=-name)<br>[![serversideup/php:8.2-fpm-nginx](https://img.shields.io/docker/image-size/serversideup/php/8.2-fpm-nginx?label=serversideup%2Fphp%3A8.2-fpm-nginx)](https://hub.docker.com/r/serversideup/php/tags?name=8.2-fpm-nginx&page=1&ordering=-name)<br>**Alpine Based**<br>[![serversideup/php:8.6-fpm-nginx-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.6-fpm-nginx-alpine?label=serversideup%2Fphp%3A8.6-fpm-nginx-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.6-fpm-nginx-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.5-fpm-nginx-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.5-fpm-nginx-alpine?label=serversideup%2Fphp%3A8.5-fpm-nginx-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.5-fpm-nginx-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.4-fpm-nginx-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.4-fpm-nginx-alpine?label=serversideup%2Fphp%3A8.4-fpm-nginx-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.4-fpm-nginx-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.3-fpm-nginx-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.3-fpm-nginx-alpine?label=serversideup%2Fphp%3A8.3-fpm-nginx-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.3-fpm-nginx-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.2-fpm-nginx-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.2-fpm-nginx-alpine?label=serversideup%2Fphp%3A8.2-fpm-nginx-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.2-fpm-nginx-alpine&page=1&ordering=-name) |
+ | frankenphp | **Debian Based**<br>[![serversideup/php:8.6-frankenphp](https://img.shields.io/docker/image-size/serversideup/php/8.6-frankenphp?label=serversideup%2Fphp%3A8.6-frankenphp)](https://hub.docker.com/r/serversideup/php/tags?name=8.6-frankenphp&page=1&ordering=-name)<br>[![serversideup/php:8.5-frankenphp](https://img.shields.io/docker/image-size/serversideup/php/8.5-frankenphp?label=serversideup%2Fphp%3A8.5-frankenphp)](https://hub.docker.com/r/serversideup/php/tags?name=8.5-frankenphp&page=1&ordering=-name)<br>[![serversideup/php:8.4-frankenphp](https://img.shields.io/docker/image-size/serversideup/php/8.4-frankenphp?label=serversideup%2Fphp%3A8.4-frankenphp)](https://hub.docker.com/r/serversideup/php/tags?name=8.4-frankenphp&page=1&ordering=-name)<br>[![serversideup/php:8.3-frankenphp](https://img.shields.io/docker/image-size/serversideup/php/8.3-frankenphp?label=serversideup%2Fphp%3A8.3-frankenphp)](https://hub.docker.com/r/serversideup/php/tags?name=8.3-frankenphp&page=1&ordering=-name)<br>**Alpine Based**<br>[![serversideup/php:8.6-frankenphp-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.6-frankenphp-alpine?label=serversideup%2Fphp%3A8.6-frankenphp-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.6-frankenphp-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.5-frankenphp-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.5-frankenphp-alpine?label=serversideup%2Fphp%3A8.5-frankenphp-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.5-frankenphp-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.4-frankenphp-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.4-frankenphp-alpine?label=serversideup%2Fphp%3A8.4-frankenphp-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.4-frankenphp-alpine&page=1&ordering=-name)<br>[![serversideup/php:8.3-frankenphp-alpine](https://img.shields.io/docker/image-size/serversideup/php/8.3-frankenphp-alpine?label=serversideup%2Fphp%3A8.3-frankenphp-alpine)](https://hub.docker.com/r/serversideup/php/tags?name=8.3-frankenphp-alpine&page=1&ordering=-name) |
+-| unit (removed) | ⚠️ NGINX no longer maintains NGINX Unit, so this variation is no longer built. [Learn more →](https://serversideup.net/open-source/docker-php/docs/image-variations/unit) |
++| unit | **Debian Based**<br>[![serversideup/php:8.6-unit](https://img.shields.io/docker/image-size/serversideup/php/8.6-unit?label=serversideup%2Fphp%3A8.6-unit)](https://hub.docker.com/r/serversideup/php/tags?name=8.6-unit&page=1&ordering=-name) |
+ 
+ ## Professional support
+ Need help integrating Docker with your PHP application?
+diff --git a/docs/app/components/content/EnvVarExplorer.vue b/docs/app/components/content/EnvVarExplorer.vue
+index 4b50a2d..fe13dd6 100644
+--- a/docs/app/components/content/EnvVarExplorer.vue
++++ b/docs/app/components/content/EnvVarExplorer.vue
+@@ -218,7 +218,7 @@ type Variable = {
+ type Sort = 'name' | 'name-desc'
+ 
+ const COLUMNS = 'md:grid-cols-[minmax(0,15fr)_minmax(0,8fr)_minmax(0,20fr)_1.5rem]'
+-const VARIATIONS = ['cli', 'fpm', 'fpm-nginx', 'fpm-apache', 'frankenphp']
++const VARIATIONS = ['cli', 'fpm', 'fpm-nginx', 'fpm-apache', 'frankenphp', 'unit']
+ const SORTS: Sort[] = ['name', 'name-desc']
+ 
+ const { data } = await useAsyncData('env-vars', () => queryCollection('envVars').first())
+diff --git a/docs/content/data/commands.yml b/docs/content/data/commands.yml
+index acd96f4..4728afc 100644
+--- a/docs/content/data/commands.yml
++++ b/docs/content/data/commands.yml
+@@ -125,7 +125,7 @@ commands:
+       - name: --owner
+         description: Required. The user and group, as names or IDs.
+       - name: --service
+-        description: Overrides detection with `cli`, `fpm`, `fpm-nginx`, `fpm-apache`, or `frankenphp`.
++        description: Overrides detection with `cli`, `fpm`, `fpm-nginx`, `fpm-apache`, `frankenphp`, or `unit`.
+       - name: --dir
+         description: Adds a directory. Repeat it for more.
+     example:
+diff --git a/docs/content/data/env-vars.yml b/docs/content/data/env-vars.yml
+index 92e8f6b..38635a0 100644
+--- a/docs/content/data/env-vars.yml
++++ b/docs/content/data/env-vars.yml
+@@ -392,6 +392,7 @@ variables:
+       - fpm-nginx
+       - fpm-apache
+       - frankenphp
++      - unit
+     description: Path the container health check requests, left out of access logs. The image answers `/healthcheck` itself; set an app route such as `/up` to check your app instead.
+     reference:
+       label: Health checks
+@@ -928,6 +929,7 @@ variables:
+       - fpm-nginx
+       - fpm-apache
+       - frankenphp
++      - unit
+     description: Path to the TLS certificate. When `SSL_MODE` isn't `off` and neither this file nor the private key exists, the image generates a self-signed pair; if only one exists, the container stops. FrankenPHP ignores it when `CADDY_AUTO_HTTPS=on`.
+   - name: SSL_MODE
+     default: "off"
+@@ -935,6 +937,7 @@ variables:
+       - fpm-nginx
+       - fpm-apache
+       - frankenphp
++      - unit
+     description: Whether the web server serves HTTP, HTTPS, or both. `mixed` serves both, and `full` redirects HTTP to HTTPS. With native PHP sessions over HTTPS, also set `PHP_SESSION_COOKIE_SECURE=true`.
+     reference:
+       label: Configuring SSL
+@@ -949,6 +952,7 @@ variables:
+       - fpm-nginx
+       - fpm-apache
+       - frankenphp
++      - unit
+     description: Path to the TLS private key.
+   - name: TRUSTED_PROXY
+     default: "cloudflare"
+@@ -956,6 +960,7 @@ variables:
+       - fpm-nginx
+       - fpm-apache
+       - frankenphp
++      - unit
+     description: Which proxies may pass the visitor's real IP address to your app.
+     reference:
+       label: Configuring trusted proxies
+@@ -965,6 +970,51 @@ variables:
+       - "sucuri"
+       - "local"
+       - "off"
++  - name: UNIT_CONFIG_DIRECTORY
++    default: "/etc/unit/config.d"
++    variations:
++      - unit
++    description: Directory whose `*.pem` certificate bundles and `*.js` modules are loaded into Unit at start-up, named after the file.
++  - name: UNIT_CONFIG_FILE
++    default: "/etc/unit/config.d/config.json"
++    variations:
++      - unit
++    description: Path to the Unit configuration. When the file exists, the image uses it as it is; otherwise it generates one from the other variables.
++  - name: UNIT_HTTPS_PORT
++    default: "8443"
++    variations:
++      - unit
++    description: Port Unit listens on for HTTPS inside the container.
++  - name: UNIT_HTTP_PORT
++    default: "8080"
++    variations:
++      - unit
++    description: Port Unit listens on for HTTP inside the container.
++  - name: UNIT_MAX_BODY_SIZE
++    default: "104857600"
++    variations:
++      - unit
++    description: Largest request body Unit accepts, in bytes.
++  - name: UNIT_PROCESSES_IDLE_TIMEOUT
++    default: "30"
++    variations:
++      - unit
++    description: Seconds an idle PHP process above `UNIT_PROCESSES_SPARE` stays alive.
++  - name: UNIT_PROCESSES_MAX
++    default: "20"
++    variations:
++      - unit
++    description: Most PHP processes Unit starts.
++  - name: UNIT_PROCESSES_SPARE
++    default: "2"
++    variations:
++      - unit
++    description: Idle PHP processes Unit keeps ready.
++  - name: UNIT_WEBROOT
++    default: "/var/www/html/public"
++    variations:
++      - unit
++    description: Directory Unit serves files from. Set `/var/www/html` for apps without a `public/` folder.
+   - name: XDG_CONFIG_HOME
+     default: "/config"
+     variations:
+diff --git a/docs/content/docs/1.getting-started/5.choosing-an-image.md b/docs/content/docs/1.getting-started/5.choosing-an-image.md
+index 4028461..fa290a9 100644
+--- a/docs/content/docs/1.getting-started/5.choosing-an-image.md
++++ b/docs/content/docs/1.getting-started/5.choosing-an-image.md
+@@ -14,15 +14,12 @@ Every tag answers three questions: which PHP, which web server, and which operat
+ | NGINX and PHP-FPM in one container. A common choice for Laravel. | `fpm-nginx` | [fpm-nginx](/docs/image-variations/fpm-nginx) |
+ | One process serving PHP through Caddy, with worker mode, HTTP/2, and HTTP/3. | `frankenphp` | [frankenphp](/docs/image-variations/frankenphp) |
+ | Apache with `.htaccess` support in front of PHP-FPM, such as for WordPress. | `fpm-apache` | [fpm-apache](/docs/image-variations/fpm-apache) |
++| PHP inside FreeUnit, the maintained fork of NGINX Unit, with no PHP-FPM. | `unit` | [unit](/docs/image-variations/unit) |
+ | PHP-FPM on port `9000`, behind a web server or load balancer you run yourself. | `fpm` | [fpm](/docs/image-variations/fpm) |
+ | PHP without a server, for scripts, Composer, queue workers, and CI. | `cli` | [cli](/docs/image-variations/cli) |
+ 
+ A tag that names no variation gets `cli`. Every variation runs as `www-data` and takes its settings from environment variables.
+ 
+-::note
+-The `unit` variation was removed in v4.1.0 (November 21, 2025) after NGINX archived NGINX Unit. See [Unit](/docs/image-variations/unit) to move off it.
+-::
+-
+ ## Use the newest PHP your app supports
+ 
+ Pick the newest PHP version your dependencies support that php.net still [supports](https://www.php.net/supported-versions.php){target="_blank"}. The [PHP changelog](https://www.php.net/ChangeLog-8.php){target="_blank"} lists what changed in each release.
+@@ -39,7 +36,7 @@ Both get the same PHP, the same defaults, and the same release schedule. Choose
+ |---|---|---|
+ | Download size of `8.5-fpm-nginx` | ![8.5-fpm-nginx image size](https://img.shields.io/docker/image-size/serversideup/php/8.5-fpm-nginx?label=size) | ![8.5-fpm-nginx-alpine image size](https://img.shields.io/docker/image-size/serversideup/php/8.5-fpm-nginx-alpine?label=size) |
+ | C library | glibc | musl |
+-| Variations | All five | All but `fpm-apache` |
++| Variations | All six | All but `fpm-apache` and `unit` |
+ | Tags | `-debian` (Trixie), `-trixie`, `-bookworm` | `-alpine` (newest), `-alpine3.22`, `-alpine3.23`, `-alpine3.24` |
+ 
+ **Alpine** images are much smaller. They pull faster, start new servers sooner, and take less disk on every host. Alpine also ships fewer packages, which leaves less for a vulnerability scanner to flag.
+@@ -59,6 +56,7 @@ Every image runs on `amd64` and `arm64`, from Docker Hub or GitHub Packages. Thi
+ | `cli`, `fpm`, `fpm-nginx` | 8.1 to 8.6 | 8.1 to 8.6 | 8.1 | 8.2 to 8.6 | 8.2 to 8.6 |
+ | `fpm-apache` | 8.1 to 8.6 | 8.1 to 8.6 | ❌ | ❌ | ❌ |
+ | `frankenphp` | 8.3 to 8.6 | 8.3 to 8.6 | ❌ | 8.3 to 8.6 | 8.3 to 8.6 |
++| `unit` | 8.3 to 8.6 | 8.3 to 8.6 | ❌ | ❌ | ❌ |
+ 
+ ## Every tag reads the same way
+ 
+diff --git a/docs/content/docs/2.image-variations/unit.md b/docs/content/docs/2.image-variations/unit.md
+index b7acda2..c5b78d8 100644
+--- a/docs/content/docs/2.image-variations/unit.md
++++ b/docs/content/docs/2.image-variations/unit.md
+@@ -1,15 +1,48 @@
+ ---
+-title: NGINX Unit (removed)
+-description: 'The unit variation was removed in v4.1.0 after NGINX archived the NGINX Unit project.'
++title: Unit
++description: 'Run PHP inside FreeUnit, the community fork that continues NGINX Unit, using the unit variation.'
+ ---
+ 
+ ::lead-p
+-The `unit` variation was removed in [v4.1.0](https://github.com/serversideup/docker-php/releases/tag/v4.1.0){target="_blank"} (November 21, 2025), after NGINX [archived the NGINX Unit project](https://github.com/nginx/unit?tab=readme-ov-file#nginx-unit){target="_blank"} in October 2025.
++The `unit` variation runs [FreeUnit](https://github.com/freeunitorg/freeunit){target="_blank"}, an application server that runs PHP itself, with no PHP-FPM. FreeUnit is a community fork that continues NGINX Unit, which NGINX archived in October 2025. [Compare every variation →](/docs/getting-started/choosing-an-image)
+ ::
+ 
+-Existing `unit` tags can still be pulled, but they are frozen at v4.0.0 and get no PHP, operating system, or security updates. Move to one of these variations:
++## At a glance
+ 
+-- [`fpm-nginx`](/docs/image-variations/fpm-nginx): NGINX and PHP-FPM in one container. The closest match for most apps.
+-- [`frankenphp`](/docs/image-variations/frankenphp): The application server runs PHP itself, with no PHP-FPM, as Unit did. Requires PHP 8.3 or newer.
++| | `unit` |
++|---|---|
++| Processes | `unitd` and the PHP processes it starts. No supervisor. |
++| Ports | `8080` (HTTP), `8443` (HTTPS) |
++| Stop signal | `SIGTERM` |
++| Default health check | `curl` to `http://localhost:${UNIT_HTTP_PORT}${HEALTHCHECK_PATH}` (`/healthcheck` by default) |
++| Webroot variable | `UNIT_WEBROOT` (default `/var/www/html/public`) |
++| PHP versions | 8.3 to 8.6. Not built for 8.1 or 8.2. |
++| Operating systems | Debian |
+ 
+-Both listen on `8080` and `8443`, as Unit did. Questions about migrating are welcome in the [community forum](https://serversideup.net/php/community){target="_blank"}.
++## Quick start
++Put your app's public files in `public/`, which is the default webroot:
++
++```yaml [compose.yml]
++services:
++  php:
++    image: serversideup/php:8.5-unit
++    ports:
++      - "80:8080"
++    volumes:
++      - ./:/var/www/html
++```
++
++The webroot must have an `index.php`. Unit starts PHP when the container starts, and the container stops with an error if the file is missing.
++
++## Use your own configuration
++The image generates Unit's configuration from environment variables each time the container starts. To replace it, mount your own file at `/etc/unit/config.d/config.json`, or set `UNIT_CONFIG_FILE` to its path. Certificate bundles (`*.pem`) and njs modules (`*.js`) in `/etc/unit/config.d` are loaded first, so your file can use them by name.
++
++The format is the one NGINX Unit used. Defaults and the full list of variables are in the [environment variable specification](/docs/reference/environment-variable-specification).
++
++## Coming from a v4.0.0 `unit` tag
++NGINX Unit images were built until v4.0.0. These things changed since then:
++
++- Certificates come from `SSL_CERTIFICATE_FILE` and `SSL_PRIVATE_KEY_FILE`, as in the other variations. `UNIT_CERTIFICATE_NAME` is gone.
++- Only `UNIT_CONFIG_FILE` is loaded as configuration, not every `*.json` file in `/etc/unit/config.d`.
++- `unitd-debug` is no longer in the image.
++- `TRUSTED_PROXY` works as in the other variations.
+diff --git a/docs/content/docs/4.deployment-and-production/2.configuring-ssl.md b/docs/content/docs/4.deployment-and-production/2.configuring-ssl.md
+index b717b32..00897d6 100644
+--- a/docs/content/docs/4.deployment-and-production/2.configuring-ssl.md
++++ b/docs/content/docs/4.deployment-and-production/2.configuring-ssl.md
+@@ -6,7 +6,7 @@ layout: docs
+ ---
+ 
+ ::lead-p
+-`SSL_MODE` turns on HTTPS in the `fpm-nginx`, `fpm-apache`, and `frankenphp` images. The container can generate a self-signed certificate or load one you provide. FrankenPHP can also get a trusted certificate from Let's Encrypt.
++`SSL_MODE` turns on HTTPS in the `fpm-nginx`, `fpm-apache`, `frankenphp`, and `unit` images. The container can generate a self-signed certificate or load one you provide. FrankenPHP can also get a trusted certificate from Let's Encrypt.
+ ::
+ 
+ ## Supported variations
+@@ -18,6 +18,7 @@ layout: docs
+ | `fpm-nginx` | ✅ | ❌ Use a reverse proxy |
+ | `fpm-apache` | ✅ | ❌ Use a reverse proxy |
+ | `frankenphp` | ✅ | ✅ |
++| `unit` | ✅ | ❌ |
+ 
+ ## SSL modes
+ 
+@@ -50,7 +51,7 @@ Point the proxy at port `8080` and leave `SSL_MODE` at `off`. If you want traffi
+ Setting up the proxy is outside the scope of these docs. [Spin](https://serversideup.net/open-source/spin/){target="_blank"} sets up Traefik with these images if you want it done for you.
+ 
+ ## Certificate files
+-The `fpm-nginx`, `fpm-apache`, and `frankenphp` images read the certificate and key from these paths:
++The `fpm-nginx`, `fpm-apache`, `frankenphp`, and `unit` images read the certificate and key from these paths:
+ 
+ | Variable | Default |
+ |----------|---------|
+diff --git a/docs/content/docs/4.deployment-and-production/3.health-checks.md b/docs/content/docs/4.deployment-and-production/3.health-checks.md
+index 0a37cd0..c09a161 100644
+--- a/docs/content/docs/4.deployment-and-production/3.health-checks.md
++++ b/docs/content/docs/4.deployment-and-production/3.health-checks.md
+@@ -16,10 +16,11 @@ Every image except `cli` ships a Docker `HEALTHCHECK`. It works with no configur
+ | `fpm-nginx` | `curl` to `http://localhost:${NGINX_HTTP_PORT}${HEALTHCHECK_PATH}` | NGINX and PHP-FPM both answer |
+ | `fpm-apache` | `curl` to `http://localhost:${APACHE_HTTP_PORT}${HEALTHCHECK_PATH}` | Apache and PHP-FPM both answer |
+ | `frankenphp` | `curl` to `http://localhost:${CADDY_HTTP_PORT}${HEALTHCHECK_PATH}` | Caddy answers |
++| `unit` | `curl` to `http://localhost:${UNIT_HTTP_PORT}${HEALTHCHECK_PATH}` | Unit answers |
+ | `fpm` | [`php-fpm-healthcheck`](https://github.com/renatomefi/php-fpm-healthcheck){target="_blank"} | PHP-FPM's status page answers |
+ | `cli` | None | |
+ 
+-`HEALTHCHECK_PATH` defaults to `/healthcheck`. In `fpm-nginx` and `fpm-apache`, the web server passes `/healthcheck` to PHP-FPM's ping page, which returns `OK`. In `frankenphp`, Caddy returns `OK` itself. Neither one reaches your app.
++`HEALTHCHECK_PATH` defaults to `/healthcheck`. In `fpm-nginx` and `fpm-apache`, the web server passes `/healthcheck` to PHP-FPM's ping page, which returns `OK`. In `frankenphp`, Caddy returns `OK` itself, and in `unit`, Unit returns an empty `200`. None of them reaches your app.
+ 
+ The check follows the port variable when you change it. `curl` follows redirects and skips certificate checks, so the check still passes with `SSL_MODE=full`, where the HTTP port redirects to HTTPS. Requests to `HEALTHCHECK_PATH` stay out of the access log.
+ 
+diff --git a/docs/content/docs/4.deployment-and-production/4.configuring-trusted-proxies.md b/docs/content/docs/4.deployment-and-production/4.configuring-trusted-proxies.md
+index 3146ece..5169e76 100644
+--- a/docs/content/docs/4.deployment-and-production/4.configuring-trusted-proxies.md
++++ b/docs/content/docs/4.deployment-and-production/4.configuring-trusted-proxies.md
+@@ -10,7 +10,7 @@ Behind a CDN, load balancer, or reverse proxy, the web server sees the proxy's I
+ ::
+ 
+ ## Choose a `TRUSTED_PROXY` value
+-Set `TRUSTED_PROXY` on the `fpm-nginx`, `fpm-apache`, or `frankenphp` image:
++Set `TRUSTED_PROXY` on the `fpm-nginx`, `fpm-apache`, `frankenphp`, or `unit` image:
+ 
+ ```yaml [compose.yml]{8}
+ services:
+@@ -73,6 +73,7 @@ For a provider that isn't built in, such as AWS ALB or Fastly, add a file to the
+ | `fpm-nginx` | `/etc/nginx/trusted-proxy/<name>.conf` |
+ | `fpm-apache` | `/etc/apache2/trusted-proxy/<name>.conf` |
+ | `frankenphp` | `/etc/frankenphp/trusted-proxy/<name>.caddyfile` |
++| `unit` | `/etc/unit/trusted-proxy/<name>.json` |
+ 
+ Include the private network ranges so container-to-container traffic still resolves. This example uses `3.0.0.0/8` as a stand-in; replace it with your provider's published ranges.
+ 
+diff --git a/docs/content/docs/6.upgrading/3.upgrade-to-v4.md b/docs/content/docs/6.upgrading/3.upgrade-to-v4.md
+index de58f8c..785f287 100644
+--- a/docs/content/docs/6.upgrading/3.upgrade-to-v4.md
++++ b/docs/content/docs/6.upgrading/3.upgrade-to-v4.md
+@@ -32,7 +32,7 @@ In v3, the automations were skipped silently when `artisan` wasn't found. In v4,
+ 
+ ### The `unit` variation was removed in v4.1.0
+ 
+-NGINX archived the Unit project, so v4.1.0 and later don't build the `unit` variation. Existing `-unit` tags still pull but are no longer updated. See [Unit](/docs/image-variations/unit) for how to move to another variation.
++NGINX archived the Unit project, so v4.1.0 and later don't build the `unit` variation. The old `-unit` tags still pull but are no longer updated. A later release brought the variation back on FreeUnit, a maintained fork. See [Unit](/docs/image-variations/unit) for what changed.
+ 
+ ## New features
+ 
+diff --git a/scripts/conf/php-versions-base-config.yml b/scripts/conf/php-versions-base-config.yml
+index d9a38c0..cae5bac 100644
+--- a/scripts/conf/php-versions-base-config.yml
++++ b/scripts/conf/php-versions-base-config.yml
+@@ -30,6 +30,8 @@ dependencies:
+   # builds, so use the watcher release that was current when that FrankenPHP version shipped.
+   GOLANG_VERSION: "1.27"
+   WATCHER_VERSION: 0.14.5
++  # renovate: datasource=github-releases depName=freeunitorg/freeunit versioning=semver
++  FREEUNIT_VERSION: 1.37.4
+ 
+ # php_base is the docker-library/php variant each variation is built on. A minor version
+ # can swap it with php_base_overrides (8.6 has no separate zts variant, for example).
+@@ -51,6 +53,14 @@ php_variations:
+     excluded_minor_versions:
+       - "8.1"
+       - "8.2"
++  - name: unit
++    php_base: cli
++    supported_os:
++      - bookworm
++      - trixie
++    excluded_minor_versions:
++      - "8.1"
++      - "8.2"
+ 
+ php_versions:
+   - major: "8"
+diff --git a/scripts/test-image.sh b/scripts/test-image.sh
+index db969b9..60d6cf6 100755
+--- a/scripts/test-image.sh
++++ b/scripts/test-image.sh
+@@ -42,12 +42,13 @@ php_version=$(run_php 'echo PHP_VERSION;')
+ has_healthcheck=$(docker image inspect --format '{{if .Config.Healthcheck}}yes{{end}}' "$image")
+ is_frankenphp=$(image_env CADDY_HTTP_PORT)
+ is_fpm=$(image_env PHP_FPM_POOL_NAME)
++is_unit=$(image_env UNIT_HTTP_PORT)
+ 
+ # Web images expose their HTTP port and document root as environment variables, and
+ # serve TLS on their HTTPS port once SSL_MODE is on.
+ http_port=""
+ web_root=""
+-for pair in NGINX_HTTP_PORT:NGINX_WEBROOT APACHE_HTTP_PORT:APACHE_DOCUMENT_ROOT CADDY_HTTP_PORT:CADDY_SERVER_ROOT; do
++for pair in NGINX_HTTP_PORT:NGINX_WEBROOT APACHE_HTTP_PORT:APACHE_DOCUMENT_ROOT CADDY_HTTP_PORT:CADDY_SERVER_ROOT UNIT_HTTP_PORT:UNIT_WEBROOT; do
+     port=$(image_env "${pair%%:*}")
+     if [ -n "$port" ]; then
+         http_port="$port"
+@@ -57,7 +58,7 @@ for pair in NGINX_HTTP_PORT:NGINX_WEBROOT APACHE_HTTP_PORT:APACHE_DOCUMENT_ROOT
+     fi
+ done
+ https_port=""
+-for variable in NGINX_HTTPS_PORT APACHE_HTTPS_PORT CADDY_HTTPS_PORT; do
++for variable in NGINX_HTTPS_PORT APACHE_HTTPS_PORT CADDY_HTTPS_PORT UNIT_HTTPS_PORT; do
+     https_port=$(image_env "$variable")
+     [ -z "$https_port" ] || break
+ done
+diff --git a/scripts/tests/image/lib.sh b/scripts/tests/image/lib.sh
+index 746fa3e..634c5d4 100644
+--- a/scripts/tests/image/lib.sh
++++ b/scripts/tests/image/lib.sh
+@@ -31,6 +31,7 @@ requires() {
+             https) [ -n "$https_port" ] || missing="no HTTPS port" ;;
+             frankenphp) [ -n "$is_frankenphp" ] || missing="not FrankenPHP" ;;
+             fpm) [ -n "$is_fpm" ] || missing="no PHP-FPM" ;;
++            unit) [ -n "$is_unit" ] || missing="not Unit" ;;
+             *) fail "Unknown requirement: $feature" ;;
+         esac
+         [ -z "${missing:-}" ] || skip "$missing"
+diff --git a/scripts/tests/image/unit.sh b/scripts/tests/image/unit.sh
+new file mode 100644
+index 0000000..0d1c329
+--- /dev/null
++++ b/scripts/tests/image/unit.sh
+@@ -0,0 +1,36 @@
++# shellcheck shell=bash
++# FreeUnit loads its configuration through its control API when the container starts.
++requires unit
++
++# The first start saves state in the container, which the second start must replace.
++test_serves_php_after_a_restart_with_ssl() {
++    start_container --env SSL_MODE=mixed
++    docker restart "$container" >/dev/null
++    host_port=$(docker port "$container" "$http_port" | head -n1 | sed 's/.*://')
++    https_host_port=$(docker port "$container" "$https_port" | head -n1 | sed 's/.*://')
++    expect_body / "serversideup-php-ok:${php_version}"
++    expect_body --https / "serversideup-php-ok:${php_version}"
++}
++
++test_stops_the_container_when_unit_rejects_the_configuration() {
++    local output
++    if output=$(docker run --rm --env UNIT_PROCESSES_MAX=many --volume "$web_dir:$web_root:ro" "$image" 2>&1); then
++        fail "Container started with an invalid configuration"
++    fi
++    case "$output" in
++        *"Unit rejected config"*) ;;
++        *) fail "The error does not say that Unit rejected the configuration: $output" ;;
++    esac
++}
++
++# Unit starts PHP when it loads its configuration, so a missing front controller has to be explained.
++test_stops_the_container_when_index_php_is_missing() {
++    local output
++    if output=$(docker run --rm "$image" 2>&1); then
++        fail "Container started without index.php"
++    fi
++    case "$output" in
++        *"index.php does not exist"*) ;;
++        *) fail "The error does not name the missing index.php: $output" ;;
++    esac
++}
+diff --git a/src/common/usr/local/bin/docker-php-serversideup-entrypoint b/src/common/usr/local/bin/docker-php-serversideup-entrypoint
+index f263147..4b05ee3 100644
+--- a/src/common/usr/local/bin/docker-php-serversideup-entrypoint
++++ b/src/common/usr/local/bin/docker-php-serversideup-entrypoint
+@@ -13,7 +13,7 @@ fi
+ 
+ # Check if the default command is being used
+ case "$1" in
+-    "/init" | "php-fpm" | "frankenphp")
++    "/init" | "php-fpm" | "frankenphp" | "unitd")
+         SERVERSIDEUP_DEFAULT_COMMAND="true"
+         ;;
+ esac
+diff --git a/src/common/usr/local/bin/docker-php-serversideup-set-file-permissions b/src/common/usr/local/bin/docker-php-serversideup-set-file-permissions
+index ad43ff6..dbf1895 100644
+--- a/src/common/usr/local/bin/docker-php-serversideup-set-file-permissions
++++ b/src/common/usr/local/bin/docker-php-serversideup-set-file-permissions
+@@ -20,7 +20,7 @@ usage() {
+     echo "Options:"
+     echo "  --owner USER:GROUP    Set the owner (required)"
+     echo "  --service SERVICE     Specify service type (optional, auto-detected if not provided)"
+-    echo "                        Valid services: cli, fpm, apache, fpm-apache, nginx, fpm-nginx, frankenphp"
++    echo "                        Valid services: cli, fpm, apache, fpm-apache, nginx, fpm-nginx, frankenphp, unit"
+     echo "  --dir PATH            Additional directory to change ownership (can be used multiple times)"
+ }
+ 
+@@ -33,6 +33,12 @@ detect_service() {
+         return 0
+     fi
+     
++    # Check for Unit (binary in path)
++    if command -v unitd >/dev/null 2>&1; then
++        echo "unit"
++        return 0
++    fi
++    
+     # Check for Apache (with PHP-FPM config indicates fpm-apache)
+     if command -v apache2 >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1; then
+         if [ -f "/usr/local/etc/php-fpm.conf" ] || command -v php-fpm >/dev/null 2>&1; then
+@@ -200,6 +206,16 @@ case "$OS" in
+                     /data
+                     $PHP_INI_DIR/conf.d/zzz-serversideup-docker-php-debug.ini"
+                 ;;
++            unit)
++                DIRS="
++                    /composer
++                    /etc/ssl/private
++                    /etc/unit
++                    /var/lib/unit
++                    /var/run/unit
++                    /var/www
++                    $PHP_INI_DIR/conf.d/zzz-serversideup-docker-php-debug.ini"
++                ;;
+             *)
+                 echo "$script_name: Unsupported service: $SERVICE"
+                 exit 1
+diff --git a/src/variations/unit/Dockerfile b/src/variations/unit/Dockerfile
+new file mode 100644
+index 0000000..b82f32f
+--- /dev/null
++++ b/src/variations/unit/Dockerfile
+@@ -0,0 +1,168 @@
++# check=skip=SecretsUsedInArgOrEnv
++ARG BASE_OS_VERSION='trixie'
++ARG PHP_VERSION='8.5'
++ARG BASE_IMAGE="php:${PHP_VERSION}-cli-${BASE_OS_VERSION}"
++
++##########
++# FreeUnit Build
++##########
++FROM ${BASE_IMAGE} AS build
++ARG BUILD_DEPENDENCY_PACKAGES_DEBIAN='build-essential ca-certificates git libpcre2-dev libssl-dev pkg-config'
++ARG FREEUNIT_VERSION
++
++# copy our scripts
++COPY --chmod=755 src/common/ /
++
++RUN docker-php-serversideup-dep-install-debian "${BUILD_DEPENDENCY_PACKAGES_DEBIAN}"
++
++WORKDIR /usr/src/unit
++RUN git clone --depth 1 --branch "${FREEUNIT_VERSION}" https://github.com/freeunitorg/freeunit.git .
++
++# FreeUnit continues NGINX Unit, so the binary is still "unitd". The configuration
++# template uses njs for the /index.php redirect and to keep health checks out of the access log.
++# The njs archive is downloaded first to get retries, and make checks its checksum.
++# Only unitd is built with njs. The PHP module is configured without it, as in FreeUnit's own images.
++# hadolint ignore=SC2086
++RUN CONFIGURE_ARGS="--prefix=/usr \
++        --modulesdir=/usr/lib/unit/modules \
++        --statedir=/var/lib/unit \
++        --runstatedir=/var/run/unit \
++        --control=unix:/var/run/unit/control.unit.sock \
++        --pid=/var/run/unit/unit.pid \
++        --logdir=/var/log/unit \
++        --log=/dev/stderr \
++        --tmpdir=/var/tmp \
++        --hardening=default \
++        --openssl" && \
++    NJS_ARCHIVE="njs-$(sed -n 's/^NJS_VERSION := //p' pkg/contrib/src/njs/version).tar.gz" && \
++    docker-php-serversideup-download "https://packages.freeunit.org/njs/$NJS_ARCHIVE" "pkg/contrib/tarballs/$NJS_ARCHIVE" && \
++    make -C pkg/contrib .njs && \
++    export PKG_CONFIG_PATH="$PWD/pkg/contrib/njs/build" && \
++    ./configure $CONFIGURE_ARGS --njs && \
++    make -j "$(nproc)" unitd && \
++    install -m 755 build/sbin/unitd /usr/sbin/unitd && \
++    make clean && \
++    ./configure $CONFIGURE_ARGS && \
++    ./configure php && \
++    make -j "$(nproc)" php-install
++
++##########
++# Unit: Main Image
++##########
++FROM ${BASE_IMAGE}
++ARG DEPENDENCY_PACKAGES_DEBIAN='gettext-base procps zip'
++ARG DEPENDENCY_PHP_EXTENSIONS='mbstring opcache pcntl pdo_mysql pdo_pgsql redis zip'
++ARG PHP_EXTENSION_OVERRIDES=''
++ARG PHP_EXT_INSTALLER_VERSION
++ARG PHPREDIS_VERSION
++ARG PHPREDIS_LIBLZF_REF
++ARG PEAR_INSTALLER_REF
++ARG REPOSITORY_BUILD_VERSION='dev'
++
++LABEL org.opencontainers.image.title="serversideup/php (unit)" \
++    org.opencontainers.image.description="Supercharge your PHP experience. Based off the official PHP images, serversideup/php includes pre-configured PHP extensions and settings for enhanced performance and security. Optimized for Laravel and WordPress." \
++    org.opencontainers.image.url="https://serversideup.net/open-source/docker-php/" \
++    org.opencontainers.image.source="https://github.com/serversideup/docker-php" \
++    org.opencontainers.image.documentation="https://serversideup.net/open-source/docker-php/docs/" \
++    org.opencontainers.image.vendor="ServerSideUp" \
++    org.opencontainers.image.authors="Jay Rogers (@jaydrogers)" \
++    org.opencontainers.image.version="${REPOSITORY_BUILD_VERSION}" \
++    org.opencontainers.image.licenses="GPL-3.0-or-later"
++
++ENV APP_BASE_DIR=/var/www/html \
++    COMPOSER_ALLOW_SUPERUSER=1 \
++    COMPOSER_HOME=/composer \
++    COMPOSER_MAX_PARALLEL_HTTP=24 \
++    DISABLE_DEFAULT_CONFIG=false \
++    LOG_OUTPUT_LEVEL=warn \
++    HEALTHCHECK_PATH="/healthcheck" \
++    PHP_DATE_TIMEZONE="UTC" \
++    PHP_DISABLE_FUNCTIONS="" \
++    PHP_DISPLAY_ERRORS=Off \
++    PHP_DISPLAY_STARTUP_ERRORS=Off \
++    PHP_ERROR_LOG="/dev/stderr" \
++    PHP_ERROR_REPORTING="22527" \
++    PHP_FILE_UPLOADS="On" \
++    PHP_HTML_ERRORS="On" \
++    PHP_MAX_EXECUTION_TIME="99" \
++    PHP_MAX_FILE_UPLOADS="20" \
++    PHP_MAX_INPUT_TIME="-1" \
++    PHP_MAX_INPUT_VARS="1000" \
++    PHP_MEMORY_LIMIT="256M" \
++    PHP_OPCACHE_ENABLE="0" \
++    PHP_OPCACHE_ENABLE_CLI="1" \
++    PHP_OPCACHE_ENABLE_FILE_OVERRIDE="0" \
++    PHP_OPCACHE_FORCE_RESTART_TIMEOUT="180" \
++    PHP_OPCACHE_INTERNED_STRINGS_BUFFER="32" \
++    PHP_OPCACHE_JIT="off" \
++    PHP_OPCACHE_JIT_BUFFER_SIZE="0" \
++    PHP_OPCACHE_MAX_ACCELERATED_FILES="32531" \
++    PHP_OPCACHE_MEMORY_CONSUMPTION="256" \
++    PHP_OPCACHE_PRELOAD="" \
++    PHP_OPCACHE_PRELOAD_USER="" \
++    PHP_OPCACHE_REVALIDATE_FREQ="2" \
++    PHP_OPCACHE_SAVE_COMMENTS="1" \
++    PHP_OPCACHE_VALIDATE_TIMESTAMPS="0" \
++    PHP_OPEN_BASEDIR="" \
++    PHP_POST_MAX_SIZE="100M" \
++    PHP_REALPATH_CACHE_SIZE="4096K" \
++    PHP_REALPATH_CACHE_TTL="600" \
++    PHP_SESSION_COOKIE_HTTPONLY="On" \
++    PHP_SESSION_COOKIE_SECURE=false \
++    PHP_SESSION_UPLOAD_PROGRESS_ENABLED="0" \
++    PHP_UPLOAD_MAX_FILE_SIZE="100M" \
++    PHP_ZEND_DETECT_UNICODE="" \
++    PHP_ZEND_MULTIBYTE="Off" \
++    SHOW_WELCOME_MESSAGE=true \
++    SSL_MODE=off \
++    SSL_CERTIFICATE_FILE="/etc/ssl/private/self-signed-web.crt" \
++    SSL_PRIVATE_KEY_FILE="/etc/ssl/private/self-signed-web.key" \
++    TRUSTED_PROXY=cloudflare \
++    UNIT_CONFIG_DIRECTORY="/etc/unit/config.d" \
++    UNIT_CONFIG_FILE="/etc/unit/config.d/config.json" \
++    UNIT_HTTP_PORT="8080" \
++    UNIT_HTTPS_PORT="8443" \
++    UNIT_MAX_BODY_SIZE="104857600" \
++    UNIT_PROCESSES_IDLE_TIMEOUT="30" \
++    UNIT_PROCESSES_MAX="20" \
++    UNIT_PROCESSES_SPARE="2" \
++    UNIT_WEBROOT="/var/www/html/public"
++
++# copy our scripts
++COPY --chmod=755 src/common/ /
++COPY --chmod=755 src/utilities-webservers/ /
++COPY --chmod=755 src/variations/unit/etc/ /etc/
++
++# install composer from Composer's official Docker image
++COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
++
++COPY --from=build /usr/sbin/unitd /usr/sbin/unitd
++COPY --from=build /usr/lib/unit/modules/ /usr/lib/unit/modules/
++
++RUN docker-php-serversideup-dep-install-debian "${DEPENDENCY_PACKAGES_DEBIAN}" && \
++    mkdir -p "${COMPOSER_HOME}" "${UNIT_CONFIG_DIRECTORY}" /var/lib/unit /var/run/unit "${UNIT_WEBROOT}" && \
++    \
++    # Set the image version
++    echo "${REPOSITORY_BUILD_VERSION}" > /etc/serversideup-php-version && \
++    \
++    # Install PHP Extension installer
++    docker-php-serversideup-install-php-ext-installer && \
++    # Install default PHP extensions
++    docker-php-serversideup-install-php-extensions "${DEPENDENCY_PHP_EXTENSIONS}" "${PHP_EXTENSION_OVERRIDES}" && \
++    # Ensure permissions are set for www-data
++    docker-php-serversideup-set-file-permissions --owner www-data:www-data --service unit
++
++WORKDIR ${APP_BASE_DIR}
++
++USER www-data
++
++EXPOSE 8080 8443
++
++ENTRYPOINT ["docker-php-serversideup-entrypoint"]
++
++STOPSIGNAL SIGTERM
++
++CMD ["unitd", "--no-daemon"]
++
++HEALTHCHECK --start-period=60s --start-interval=3s --interval=10s --timeout=3s --retries=3 \
++    CMD [ "sh", "-c", "curl --insecure --silent --location --show-error --fail http://localhost:${UNIT_HTTP_PORT}${HEALTHCHECK_PATH} || exit 1" ]
+diff --git a/src/variations/unit/etc/entrypoint.d/10-init-unit.sh b/src/variations/unit/etc/entrypoint.d/10-init-unit.sh
+new file mode 100644
+index 0000000..b5b1196
+--- /dev/null
++++ b/src/variations/unit/etc/entrypoint.d/10-init-unit.sh
+@@ -0,0 +1,105 @@
++#!/bin/sh
++###################################################
++# Usage: 10-init-unit.sh
++###################################################
++# This script generates the Unit configuration from environment variables and loads it.
++# Unit reads its configuration only through its control API, so a temporary daemon takes
++# the configuration and saves it to /var/lib/unit, where the final "unitd" finds it.
++script_name="init-unit"
++
++if [ "$DISABLE_DEFAULT_CONFIG" = "true" ] || [ "$SERVERSIDEUP_DEFAULT_COMMAND" != "true" ]; then
++    if [ "$LOG_OUTPUT_LEVEL" = "debug" ]; then
++        echo "👉 $script_name: Not running the default configuration, so no initialization will be performed."
++    fi
++    exit 0
++fi
++
++control_socket="/var/run/unit/control.unit.sock"
++pid_file="/var/run/unit/unit.pid"
++ssl_mode=$(echo "$SSL_MODE" | tr '[:upper:]' '[:lower:]')
++
++##########
++# Functions
++##########
++fail() {
++    echo "🛑 ERROR ($script_name): $1" >&2
++    stop_unit
++    exit 1
++}
++
++generate_config() {
++    if [ -f "$UNIT_CONFIG_FILE" ]; then
++        echo "ℹ️ NOTICE ($script_name): $UNIT_CONFIG_FILE already exists, so we'll use the existing file."
++        return 0
++    fi
++
++    listeners_template="/etc/unit/ssl-mode/$ssl_mode.json.template"
++    trusted_proxy_file="/etc/unit/trusted-proxy/$TRUSTED_PROXY.json"
++    [ -f "$listeners_template" ] || fail "SSL_MODE must be off, mixed, or full, not \"$SSL_MODE\"."
++    [ -f "$trusted_proxy_file" ] || fail "TRUSTED_PROXY must be cloudflare, sucuri, local, or off, not \"$TRUSTED_PROXY\"."
++
++    # Unit starts PHP when it loads the configuration and refuses it without this file
++    [ -f "$UNIT_WEBROOT/index.php" ] || fail "$UNIT_WEBROOT/index.php does not exist. Add it, or set UNIT_WEBROOT."
++
++    # The names are listed so envsubst leaves Unit's own variables, such as $uri, alone
++    UNIT_TRUSTED_PROXY=$(cat "$trusted_proxy_file")
++    export UNIT_TRUSTED_PROXY
++    # shellcheck disable=SC2016
++    UNIT_LISTENERS=$(envsubst '${UNIT_HTTP_PORT} ${UNIT_HTTPS_PORT} ${UNIT_TRUSTED_PROXY}' < "$listeners_template")
++    export UNIT_LISTENERS
++    # shellcheck disable=SC2016
++    envsubst '${HEALTHCHECK_PATH} ${UNIT_LISTENERS} ${UNIT_MAX_BODY_SIZE} ${UNIT_PROCESSES_IDLE_TIMEOUT} ${UNIT_PROCESSES_MAX} ${UNIT_PROCESSES_SPARE} ${UNIT_WEBROOT}' \
++        < /etc/unit/config.json.template > "$UNIT_CONFIG_FILE" || fail "Unable to write $UNIT_CONFIG_FILE."
++}
++
++# Usage: load <file, or - for stdin> <control API path>
++load() {
++    response=$(curl --silent --show-error --write-out '\n%{http_code}' --request PUT --data-binary "@$1" \
++        --unix-socket "$control_socket" "http://localhost/$2" 2>&1)
++    [ "$(echo "$response" | tail -n 1)" = "200" ] || fail "Unit rejected $2: $response"
++}
++
++wait_for_control_socket() {
++    for _ in $(seq 1 50); do
++        curl --silent --output /dev/null --unix-socket "$control_socket" http://localhost/ && return 0
++        sleep 0.1
++    done
++    fail "Unit did not start."
++}
++
++stop_unit() {
++    [ -f "$pid_file" ] || return 0
++    kill -TERM "$(cat "$pid_file")" 2>/dev/null
++    for _ in $(seq 1 100); do
++        [ -f "$pid_file" ] || return 0
++        sleep 0.1
++    done
++    echo "🛑 ERROR ($script_name): Unit did not stop after loading its configuration." >&2
++    exit 1
++}
++
++##########
++# Main
++##########
++# Leftovers of a killed container, and the state the last start saved
++rm -rf "$control_socket" "$pid_file" /var/lib/unit/*
++
++generate_config
++
++unitd || fail "Unit did not start."
++wait_for_control_socket
++
++if [ "$ssl_mode" != "off" ]; then
++    cat "$SSL_CERTIFICATE_FILE" "$SSL_PRIVATE_KEY_FILE" | load - certificates/default || exit 1
++fi
++
++for file in "$UNIT_CONFIG_DIRECTORY"/*.pem; do
++    [ ! -f "$file" ] || load "$file" "certificates/$(basename "$file" .pem)"
++done
++
++for file in "$UNIT_CONFIG_DIRECTORY"/*.js; do
++    [ ! -f "$file" ] || load "$file" "js_modules/$(basename "$file" .js)"
++done
++
++load "$UNIT_CONFIG_FILE" config
++stop_unit
+diff --git a/src/variations/unit/etc/unit/config.json.template b/src/variations/unit/etc/unit/config.json.template
+new file mode 100644
+index 0000000..821b4b4
+--- /dev/null
++++ b/src/variations/unit/etc/unit/config.json.template
+@@ -0,0 +1,99 @@
++{
++    "listeners": {
++${UNIT_LISTENERS}
++    },
++    "routes": {
++        "https-redirect": [
++            {
++                "match": {
++                    "uri": "/healthcheck"
++                },
++                "action": {
++                    "return": 200
++                }
++            },
++            {
++                "action": {
++                    "return": 301,
++                    "location": "https://$host$request_uri"
++                }
++            }
++        ],
++        "app": [
++            {
++                "match": {
++                    "uri": "/healthcheck"
++                },
++                "action": {
++                    "return": 200
++                }
++            },
++            {
++                "match": {
++                    "uri": [
++                        "~/\\.(?!well-known)",
++                        "~(?i)^/storage/.*\\.php(?:/|$)",
++                        "~(?i)(?:#.*#|\\.(?:bak|conf|config|dist|inc|ini|log|sh|sql|sw[op])|~)$"
++                    ]
++                },
++                "action": {
++                    "return": 403
++                }
++            },
++            {
++                "match": {
++                    "method": ["GET", "HEAD"],
++                    "uri": "~^/index\\.php/[^/\\x5c\\s][^\\x00-\\x1f\\x7f]*$"
++                },
++                "action": {
++                    "return": 301,
++                    "location": "`${encodeURI(uri.slice(10)).replace(/[?]/g, '%3F').replace(/#/g, '%23') + (vars.request_uri.includes('?') ? vars.request_uri.slice(vars.request_uri.indexOf('?')) : '')}`"
++                }
++            },
++            {
++                "match": {
++                    "uri": "*.php"
++                },
++                "action": {
++                    "pass": "applications/php/direct"
++                }
++            },
++            {
++                "action": {
++                    "share": "${UNIT_WEBROOT}$uri",
++                    "fallback": {
++                        "pass": "applications/php/index"
++                    }
++                }
++            }
++        ]
++    },
++    "settings": {
++        "http": {
++            "max_body_size": ${UNIT_MAX_BODY_SIZE}
++        }
++    },
++    "applications": {
++        "php": {
++            "type": "php",
++            "processes": {
++                "max": ${UNIT_PROCESSES_MAX},
++                "spare": ${UNIT_PROCESSES_SPARE},
++                "idle_timeout": ${UNIT_PROCESSES_IDLE_TIMEOUT}
++            },
++            "targets": {
++                "direct": {
++                    "root": "${UNIT_WEBROOT}"
++                },
++                "index": {
++                    "root": "${UNIT_WEBROOT}",
++                    "script": "index.php"
++                }
++            }
++        }
++    },
++    "access_log": {
++        "if": "`${uri != '${HEALTHCHECK_PATH}'}`",
++        "path": "/dev/stdout"
++    }
++}
+diff --git a/src/variations/unit/etc/unit/ssl-mode/full.json.template b/src/variations/unit/etc/unit/ssl-mode/full.json.template
+new file mode 100644
+index 0000000..a9560fe
+--- /dev/null
++++ b/src/variations/unit/etc/unit/ssl-mode/full.json.template
+@@ -0,0 +1,11 @@
++        "*:${UNIT_HTTP_PORT}": {
++${UNIT_TRUSTED_PROXY}
++            "pass": "routes/https-redirect"
++        },
++        "*:${UNIT_HTTPS_PORT}": {
++${UNIT_TRUSTED_PROXY}
++            "tls": {
++                "certificate": "default"
++            },
++            "pass": "routes/app"
++        }
+diff --git a/src/variations/unit/etc/unit/ssl-mode/mixed.json.template b/src/variations/unit/etc/unit/ssl-mode/mixed.json.template
+new file mode 100644
+index 0000000..dd099bd
+--- /dev/null
++++ b/src/variations/unit/etc/unit/ssl-mode/mixed.json.template
+@@ -0,0 +1,11 @@
++        "*:${UNIT_HTTP_PORT}": {
++${UNIT_TRUSTED_PROXY}
++            "pass": "routes/app"
++        },
++        "*:${UNIT_HTTPS_PORT}": {
++${UNIT_TRUSTED_PROXY}
++            "tls": {
++                "certificate": "default"
++            },
++            "pass": "routes/app"
++        }
+diff --git a/src/variations/unit/etc/unit/ssl-mode/off.json.template b/src/variations/unit/etc/unit/ssl-mode/off.json.template
+new file mode 100644
+index 0000000..ffce339
+--- /dev/null
++++ b/src/variations/unit/etc/unit/ssl-mode/off.json.template
+@@ -0,0 +1,4 @@
++        "*:${UNIT_HTTP_PORT}": {
++${UNIT_TRUSTED_PROXY}
++            "pass": "routes/app"
++        }
+diff --git a/src/variations/unit/etc/unit/trusted-proxy/cloudflare.json b/src/variations/unit/etc/unit/trusted-proxy/cloudflare.json
+new file mode 100644
+index 0000000..2558459
+--- /dev/null
++++ b/src/variations/unit/etc/unit/trusted-proxy/cloudflare.json
+@@ -0,0 +1,34 @@
++            "forwarded": {
++                "client_ip": "CF-Connecting-IP",
++                "recursive": true,
++                "source": [
++                    "10.0.0.0/8",
++                    "172.16.0.0/12",
++                    "192.168.0.0/16",
++                    "127.0.0.0/8",
++                    "::1",
++                    "fd00::/8",
++                    "173.245.48.0/20",
++                    "103.21.244.0/22",
++                    "103.22.200.0/22",
++                    "103.31.4.0/22",
++                    "141.101.64.0/18",
++                    "108.162.192.0/18",
++                    "190.93.240.0/20",
++                    "188.114.96.0/20",
++                    "197.234.240.0/22",
++                    "198.41.128.0/17",
++                    "162.158.0.0/15",
++                    "104.16.0.0/13",
++                    "104.24.0.0/14",
++                    "172.64.0.0/13",
++                    "131.0.72.0/22",
++                    "2400:cb00::/32",
++                    "2606:4700::/32",
++                    "2803:f800::/32",
++                    "2405:b500::/32",
++                    "2405:8100::/32",
++                    "2a06:98c0::/29",
++                    "2c0f:f248::/32"
++                ]
++            },
+diff --git a/src/variations/unit/etc/unit/trusted-proxy/local.json b/src/variations/unit/etc/unit/trusted-proxy/local.json
+new file mode 100644
+index 0000000..41b8270
+--- /dev/null
++++ b/src/variations/unit/etc/unit/trusted-proxy/local.json
+@@ -0,0 +1,12 @@
++            "forwarded": {
++                "client_ip": "X-Forwarded-For",
++                "recursive": true,
++                "source": [
++                    "10.0.0.0/8",
++                    "172.16.0.0/12",
++                    "192.168.0.0/16",
++                    "127.0.0.0/8",
++                    "::1",
++                    "fd00::/8"
++                ]
++            },
+diff --git a/src/variations/unit/etc/unit/trusted-proxy/off.json b/src/variations/unit/etc/unit/trusted-proxy/off.json
+new file mode 100644
+index 0000000..e69de29
+diff --git a/src/variations/unit/etc/unit/trusted-proxy/sucuri.json b/src/variations/unit/etc/unit/trusted-proxy/sucuri.json
+new file mode 100644
+index 0000000..2258e1a
+--- /dev/null
++++ b/src/variations/unit/etc/unit/trusted-proxy/sucuri.json
+@@ -0,0 +1,17 @@
++            "forwarded": {
++                "client_ip": "X-Forwarded-For",
++                "recursive": true,
++                "source": [
++                    "10.0.0.0/8",
++                    "172.16.0.0/12",
++                    "192.168.0.0/16",
++                    "127.0.0.0/8",
++                    "::1",
++                    "fd00::/8",
++                    "192.88.134.0/23",
++                    "185.93.228.0/22",
++                    "66.248.200.0/22",
++                    "2a02:fe80::/29",
++                    "208.109.0.0/22"
++                ]
++            },
+-- 
+2.43.0
+
