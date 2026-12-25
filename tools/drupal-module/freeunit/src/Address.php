@@ -97,7 +97,7 @@ final readonly class Address {
     if ($kind === 'unknown' && in_array($quarter, ['tests', 'docs', 'build'], TRUE)) {
       $kind = $quarter;
     }
-    // These two are quarters already.
+    // These two name a whole quarter. "build" is only one part of its quarter.
     unset($tags['test'], $tags['docs']);
     return new self($quarter, $kind, array_values($tags));
   }

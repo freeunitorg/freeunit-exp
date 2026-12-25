@@ -80,7 +80,7 @@ the words. A title without such a word goes to "Other" and "Not named in the
 title". Each part has its own kind of building: a clock tower for the router and
 the core, a radio mast for HTTP, a castle for TLS, gables for the languages, an
 observatory for the tests, a library for the documentation, a factory for builds
-and releases. A round sign marks a fix, a feature or a cleanup.
+and releases, a plain house for the rest. A round sign marks a fix, a feature or a cleanup.
 
 The legend explains the marks and counts them. Each of its lines is a filter
 that leaves only its houses lit, one at a time.
