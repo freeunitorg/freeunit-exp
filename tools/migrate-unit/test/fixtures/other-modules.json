@@ -1,0 +1,50 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "applications/node"
+        }
+    },
+    "applications": {
+        "node": {
+            "type": "external",
+            "executable": "/srv/app.js"
+        },
+        "py": {
+            "type": "python 3.12",
+            "path": "/srv",
+            "module": "wsgi",
+            "home": ""
+        },
+        "java": {
+            "type": "java 21",
+            "webapp": "/srv/app.war"
+        },
+        "wasm": {
+            "type": "wasm-wasi-component",
+            "component": "/srv/app.wasm"
+        }
+    },
+    "settings": {
+        "http": {
+            "idle_timeout": 60,
+            "compression": {
+                "compressors": [
+                    {
+                        "encoding": "gzip",
+                        "min_length": -1
+                    },
+                    {
+                        "encoding": "gzip",
+                        "level": 3000000000
+                    }
+                ]
+            }
+        },
+        "listen_threads": 1,
+        "telemetry": {
+            "endpoint": "http://otel:4317",
+            "protocol": "grpc",
+            "batch_size": 100000
+        }
+    }
+}

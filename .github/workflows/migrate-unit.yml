@@ -1,0 +1,52 @@
+name: "Migration check: NGINX Unit"
+
+# Tests tools/migrate-unit (#179).  A unitd from this checkout must give the
+# same answer as the tool for each fixture.
+
+on:
+  pull_request:
+    paths:
+      - 'tools/migrate-unit/**'
+      - 'src/nxt_conf_validation.c'
+      - 'src/nxt_controller.c'
+      - '.github/workflows/migrate-unit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrate-unit:
+    name: "unit2freeunit: tests and unitd"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Unit tests
+        working-directory: tools/migrate-unit
+        run: npm test
+
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          sudo apt-get -y update
+          sudo apt-get -y install make gcc libpcre2-dev zlib1g-dev php-dev libphp-embed
+
+      # --zlib: the compression options need a compressor.
+      - name: Build unitd and the PHP module
+        run: |
+          ./configure --zlib --modulesdir="$PWD/build/lib/unit/modules"
+          ./configure php
+          make -j"$(nproc)"
+
+      - name: Compare the tool with unitd
+        run: node tools/migrate-unit/scripts/verify.mjs build/sbin/unitd build/lib/unit/modules
