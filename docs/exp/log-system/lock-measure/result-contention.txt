@@ -1,0 +1,41 @@
+### return threads=4 log=log: rps 274386 bad 0 router_cpu_s= ticks=1683
+M calls=2195209 cont=201937 wait_us=11745224 max_us=9813 spins=0 yields=0 nxt_router_access_log_record nxt_router_access_log.c:435 
+S calls=2195209 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_access_log_mark_lost nxt_router_access_log.c:605 
+### app threads=1 log=log: rps 80238 bad 0 router_cpu_s= ticks=788
+S calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_access_log_mark_lost nxt_router_access_log.c:605 
+M calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_access_log_record nxt_router_access_log.c:435 
+M calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_app_port_get nxt_router.c:10613 
+M calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_req_headers_ack_handler nxt_router.c:7649 
+M calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_app_port_release nxt_router.c:9071 
+M calls=642047 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_runtime_process_ref nxt_runtime.c:1907 
+M calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_port_get_port_incoming_mmap nxt_port_memory.c:668 
+M calls=642031 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_port_mmap_get nxt_port_memory.c:578 
+M calls=246407 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_port_msg_chk_insert nxt_port_socket.c:634 
+### app threads=4 log=nolog: rps 124753 bad 0 router_cpu_s= ticks=1349
+M calls=998151 cont=49223 wait_us=631431 max_us=8277 spins=0 yields=0 nxt_router_app_port_release nxt_router.c:9071 
+M calls=998151 cont=39217 wait_us=521628 max_us=5838 spins=0 yields=0 nxt_router_app_port_get nxt_router.c:10613 
+M calls=998151 cont=38814 wait_us=455649 max_us=5482 spins=0 yields=0 nxt_router_req_headers_ack_handler nxt_router.c:7649 
+M calls=998151 cont=11384 wait_us=102528 max_us=3762 spins=0 yields=0 nxt_port_mmap_get nxt_port_memory.c:578 
+M calls=998179 cont=1958 wait_us=9330 max_us=2024 spins=0 yields=0 nxt_runtime_process_ref nxt_runtime.c:1907 
+M calls=998151 cont=1200 wait_us=6259 max_us=1387 spins=0 yields=0 nxt_port_get_port_incoming_mmap nxt_port_memory.c:668 
+M calls=468323 cont=224 wait_us=702 max_us=154 spins=0 yields=0 nxt_port_msg_chk_insert nxt_port_socket.c:634 
+### app threads=4 log=log: rps 135754 bad 0 router_cpu_s= ticks=1421
+M calls=1086156 cont=35495 wait_us=4207097 max_us=17866 spins=0 yields=0 nxt_router_access_log_record nxt_router_access_log.c:435 
+M calls=1086156 cont=52427 wait_us=823920 max_us=8737 spins=0 yields=0 nxt_router_app_port_release nxt_router.c:9071 
+M calls=1086156 cont=45742 wait_us=760204 max_us=3822 spins=0 yields=0 nxt_router_app_port_get nxt_router.c:10613 
+M calls=1086156 cont=40952 wait_us=613497 max_us=3986 spins=0 yields=0 nxt_router_req_headers_ack_handler nxt_router.c:7649 
+M calls=1086156 cont=9142 wait_us=43540 max_us=1911 spins=0 yields=0 nxt_port_mmap_get nxt_port_memory.c:578 
+M calls=1086184 cont=2083 wait_us=7943 max_us=920 spins=0 yields=0 nxt_runtime_process_ref nxt_runtime.c:1907 
+M calls=1086156 cont=1210 wait_us=5508 max_us=822 spins=0 yields=0 nxt_port_get_port_incoming_mmap nxt_port_memory.c:668 
+M calls=410108 cont=151 wait_us=1080 max_us=307 spins=0 yields=0 nxt_port_msg_chk_insert nxt_port_socket.c:634 
+S calls=1086156 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_access_log_mark_lost nxt_router_access_log.c:605 
+### app threads=16 log=log: rps 137366 bad 0 router_cpu_s= ticks=1679
+M calls=1099055 cont=74589 wait_us=16580682 max_us=23918 spins=0 yields=0 nxt_router_access_log_record nxt_router_access_log.c:435 
+M calls=1099055 cont=66434 wait_us=1613158 max_us=4470 spins=0 yields=0 nxt_router_app_port_get nxt_router.c:10613 
+M calls=1099055 cont=68801 wait_us=1304322 max_us=4600 spins=0 yields=0 nxt_router_app_port_release nxt_router.c:9071 
+M calls=1099055 cont=55854 wait_us=1189388 max_us=4023 spins=0 yields=0 nxt_router_req_headers_ack_handler nxt_router.c:7649 
+M calls=1099055 cont=10671 wait_us=219290 max_us=2580 spins=0 yields=0 nxt_port_mmap_get nxt_port_memory.c:578 
+M calls=1099133 cont=2800 wait_us=13306 max_us=750 spins=0 yields=0 nxt_runtime_process_ref nxt_runtime.c:1907 
+M calls=1099055 cont=1506 wait_us=10666 max_us=746 spins=0 yields=0 nxt_port_get_port_incoming_mmap nxt_port_memory.c:668 
+M calls=291893 cont=173 wait_us=3043 max_us=551 spins=0 yields=0 nxt_port_msg_chk_insert nxt_port_socket.c:634 
+S calls=1099055 cont=0 wait_us=0 max_us=0 spins=0 yields=0 nxt_router_access_log_mark_lost nxt_router_access_log.c:605 

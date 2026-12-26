@@ -1,0 +1,72 @@
+### return threads=1 log=nolog: rps 166707 bad 0 router_cpu_s= ticks=796
+no stats for router 3584
+tail: option used in invalid context -- 5
+### return threads=1 log=log: rps 146682 bad 0 router_cpu_s= ticks=794
+no stats for router 3616
+tail: option used in invalid context -- 5
+### return threads=4 log=nolog: rps 369742 bad 0 router_cpu_s= ticks=1602
+no stats for router 3648
+tail: option used in invalid context -- 5
+### return threads=4 log=log: rps 263618 bad 0 router_cpu_s= ticks=1642
+no stats for router 3683
+tail: option used in invalid context -- 5
+### return threads=8 log=nolog: rps 307218 bad 0 router_cpu_s= ticks=1760
+no stats for router 3718
+tail: option used in invalid context -- 5
+### return threads=8 log=log: rps 279123 bad 0 router_cpu_s= ticks=1966
+no stats for router 3757
+tail: option used in invalid context -- 5
+### app threads=4 log=nolog: rps 149253 bad 0 router_cpu_s= ticks=1416
+no stats for router 3796
+tail: option used in invalid context -- 5
+### app threads=4 log=log: rps 134840 bad 0 router_cpu_s= ticks=1467
+no stats for router 3831
+tail: option used in invalid context -- 5
+### return threads=1 log=nolog: rps 166106 bad 0 router_cpu_s= ticks=794
+no stats for router 3866
+tail: option used in invalid context -- 5
+### return threads=1 log=log: rps 147909 bad 0 router_cpu_s= ticks=797
+no stats for router 3898
+tail: option used in invalid context -- 5
+### return threads=4 log=nolog: rps 386776 bad 0 router_cpu_s= ticks=1587
+no stats for router 3930
+tail: option used in invalid context -- 5
+### return threads=4 log=log: rps 278962 bad 0 router_cpu_s= ticks=1692
+no stats for router 3965
+tail: option used in invalid context -- 5
+### return threads=8 log=nolog: rps 282333 bad 0 router_cpu_s= ticks=1672
+no stats for router 4000
+tail: option used in invalid context -- 5
+### return threads=8 log=log: rps 272014 bad 0 router_cpu_s= ticks=1929
+no stats for router 4039
+tail: option used in invalid context -- 5
+### app threads=4 log=nolog: rps 142621 bad 0 router_cpu_s= ticks=1417
+no stats for router 4078
+tail: option used in invalid context -- 5
+### app threads=4 log=log: rps 134692 bad 0 router_cpu_s= ticks=1451
+no stats for router 4113
+tail: option used in invalid context -- 5
+### return threads=1 log=nolog: rps 165381 bad 0 router_cpu_s= ticks=796
+no stats for router 4148
+tail: option used in invalid context -- 5
+### return threads=1 log=log: rps 146121 bad 0 router_cpu_s= ticks=794
+no stats for router 4180
+tail: option used in invalid context -- 5
+### return threads=4 log=nolog: rps 329040 bad 0 router_cpu_s= ticks=1593
+no stats for router 4212
+tail: option used in invalid context -- 5
+### return threads=4 log=log: rps 247273 bad 0 router_cpu_s= ticks=1636
+no stats for router 4247
+tail: option used in invalid context -- 5
+### return threads=8 log=nolog: rps 300166 bad 0 router_cpu_s= ticks=1800
+no stats for router 4282
+tail: option used in invalid context -- 5
+### return threads=8 log=log: rps 263784 bad 0 router_cpu_s= ticks=1967
+no stats for router 4321
+tail: option used in invalid context -- 5
+### app threads=4 log=nolog: rps 138208 bad 0 router_cpu_s= ticks=1366
+no stats for router 4360
+tail: option used in invalid context -- 5
+### app threads=4 log=log: rps 125117 bad 0 router_cpu_s= ticks=1422
+no stats for router 4395
+tail: option used in invalid context -- 5
