@@ -127,6 +127,10 @@ It is one line in the file. An empty value is left out, not written as `""` or
 `"-"`. `service.name`, `service.version` and `service.instance.id` describe the
 server, not the request: the shipper adds them once.
 
+[freeunit#196](https://github.com/freeunitorg/freeunit/pull/196) now writes this
+record for `"format": "json"`, without `server.port`, `unit.application.*` and
+the three trace fields.
+
 ### Error log record (draft)
 
 ```json
