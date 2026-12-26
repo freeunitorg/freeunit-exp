@@ -28,7 +28,7 @@ to the listener of the application.
 |---|---|---|
 | inbound `traceparent` reaches the application | unchanged | same trace id, parent id replaced by the span of FreeUnit |
 | request without one | nothing is added | a new trace id is made |
-| response | no header | `traceparent` is echoed |
+| response | no header | `traceparent` with the same trace id and the span of FreeUnit as parent id |
 | `$header_traceparent` in `access_log` | the inbound value | the inbound value (empty without one) |
 | `$response_header_traceparent` | empty | the span of this FreeUnit |
 
