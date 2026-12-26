@@ -16,6 +16,48 @@ Checked on 2026-12-25 against FreeUnit `master` `65c54c8`, semantic conventions
    (`request`, `status`, `bytes_sent`, `remote_addr`, ...) are not semconv
    names, and the pull request calls them a stable interface.
 
+Decided on 2026-12-26 by Andy: follow the standard.
+
+## Other servers, and continuity
+
+Read in each project's default branch on 2026-12-26.
+
+| Server | Structured access log | Names it writes | OpenTelemetry |
+|---|---|---|---|
+| nginx | `escape=json` and a hand-written template | the operator's | `nginx-otel` traces only, with older names (`http.method`, `http.target`, `net.sock.peer.addr`) |
+| Apache httpd | `mod_log_json`, in the development branch only | `log_id`, `vhost`, `status`, `proto`, `method`, `uri`, `srcip`, `bytes_sent`, `user`, `hdrs`, `tls` | none seen |
+| Caddy | JSON by default | `request.{remote_ip, client_ip, proto, method, host, uri, headers, tls}`, `status`, `size`, `duration` (seconds) | log export over OTLP, keys kept as they are; adds `traceID`, `spanID` |
+| Traefik | JSON by option | `RequestMethod`, `RequestPath`, `ClientHost`, `DownstreamStatus`, `Duration` (nanoseconds) | log export over OTLP, keys kept as they are; `trace_id`, `span_id` |
+| Envoy | format set by the operator | the operator's, also in its OpenTelemetry access logger | sets trace and span id on the record |
+| Tomcat | `JsonAccessLogValve` | `remoteAddr`, `method`, `path`, `query`, `statusCode`, `size`, `elapsedTime`, `protocol` | none seen |
+| RoadRunner | structured log fields | `method`, `URI`, `status`, `remote_address`, `read_bytes`, `write_bytes`, `elapsed` (ms) | not checked |
+| uWSGI | `json` log encoder over a template | the operator's | none seen |
+| Gunicorn, Puma, Granian, PHP-FPM | text line by default | - | none seen in the log code |
+
+No server in this list writes semconv names as keys by default, so there is no
+common JSON format to stay compatible with. Continuity comes from three things:
+
+1. **The default text line stays as it is.** It is the nginx and Apache
+   "combined" layout, which log analyzers and fail2ban filters already read.
+2. **JSON is opt-in, with semconv names.** Seconds for durations, as semconv
+   uses (Caddy does the same).
+3. **A migration table** for people who come with dashboards built on other
+   names. They can also keep their old keys with an object `format`.
+
+| semconv / ours | Apache `mod_log_json` | Caddy | Traefik | Tomcat |
+|---|---|---|---|---|
+| `http.request.method` | `method` | `request.method` | `RequestMethod` | `method` |
+| `url.path` + `url.query` | `uri` (path) | `request.uri` | `RequestPath` | `path`, `query` |
+| `http.response.status_code` | `status` | `status` | `DownstreamStatus` | `statusCode` |
+| `http.response.body.size` | - (`bytes_sent` counts headers too) | `size` | `DownstreamContentSize` | `size` |
+| `client.address` | `srcip` | `request.client_ip` | `ClientHost` | `remoteAddr` |
+| `server.address` | `vhost` | `request.host` | `RequestHost` | - |
+| `network.protocol.version` | `proto` | `request.proto` | `RequestProtocol` | `protocol` |
+| `unit.request.duration` | - | `duration` | `Duration` | `elapsedTime` |
+
+The table pairs fields by meaning. Values may still differ in form, for example
+`HTTP/1.1` in `proto` against `1.1` in `network.protocol.version`.
+
 ## Where FreeUnit is today
 
 **Traces already use semconv.** `src/otel/src/lib.rs` (`ATTR_KEYS`) sends nine
@@ -147,7 +189,5 @@ and the sink interface ([freeunit#954](https://github.com/freeunitorg/freeunit/p
 
 ## Open questions
 
-- Should the JSON shorthand write the semconv names from its first release?
-  This draft says yes.
 - Should `url.query` be in the default record at all, or only on request?
 - Is a time with milliseconds needed, or are seconds enough?
