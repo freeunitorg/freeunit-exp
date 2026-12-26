@@ -1,0 +1,125 @@
+{
+ "attributes": {
+  "client.address": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "client.port": {
+   "stability": "stable",
+   "type": "int"
+  },
+  "error.type": {
+   "stability": "stable",
+   "type": "enum",
+   "values": [
+    "_OTHER"
+   ]
+  },
+  "http.request.body.size": {
+   "stability": "development",
+   "type": "int"
+  },
+  "http.request.header": {
+   "stability": "stable",
+   "type": "template[string[]]"
+  },
+  "http.request.method": {
+   "stability": "stable",
+   "type": "enum",
+   "values": [
+    "CONNECT",
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT",
+    "QUERY",
+    "TRACE",
+    "_OTHER"
+   ]
+  },
+  "http.response.body.size": {
+   "stability": "development",
+   "type": "int"
+  },
+  "http.response.header": {
+   "stability": "stable",
+   "type": "template[string[]]"
+  },
+  "http.response.status_code": {
+   "stability": "stable",
+   "type": "int"
+  },
+  "http.route": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "network.protocol.version": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "process.pid": {
+   "stability": "release_candidate",
+   "type": "int"
+  },
+  "server.address": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "server.port": {
+   "stability": "stable",
+   "type": "int"
+  },
+  "service.instance.id": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "service.name": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "service.version": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "thread.id": {
+   "stability": "development",
+   "type": "int"
+  },
+  "url.original": {
+   "stability": "development",
+   "type": "string"
+  },
+  "url.path": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "url.query": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "url.scheme": {
+   "stability": "stable",
+   "type": "string"
+  },
+  "user_agent.original": {
+   "stability": "stable",
+   "type": "string"
+  }
+ },
+ "metrics": {
+  "http.server.active_requests": {
+   "stability": "development",
+   "type": "metric",
+   "unit": "{request}"
+  },
+  "http.server.request.duration": {
+   "stability": "stable",
+   "type": "metric",
+   "unit": "s"
+  }
+ },
+ "semconv": "v1.46.0"
+}

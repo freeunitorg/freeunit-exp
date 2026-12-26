@@ -1,0 +1,285 @@
+{
+ "semconv": "v1.46.0",
+ "attributes": [
+  {
+   "name": "http.request.method",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "access_log_today": "$method"
+  },
+  {
+   "name": "http.response.status_code",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "access_log_today": "$status",
+   "note": "typed int in semconv, string in the object format"
+  },
+  {
+   "name": "http.request.body.size",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "no variable; development in semconv"
+  },
+  {
+   "name": "http.response.body.size",
+   "in": [
+    "access_log"
+   ],
+   "access_log_today": "$body_bytes_sent",
+   "note": "development in semconv"
+  },
+  {
+   "name": "url.path",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "access_log_today": "$uri",
+   "note": "$uri is the decoded path after rewrite"
+  },
+  {
+   "name": "url.query",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "no variable; redact signature keys"
+  },
+  {
+   "name": "url.scheme",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "no variable"
+  },
+  {
+   "name": "url.original",
+   "in": [
+    "access_log"
+   ],
+   "access_log_today": "$request_uri",
+   "note": "development; carries the query unredacted"
+  },
+  {
+   "name": "network.protocol.version",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "no variable"
+  },
+  {
+   "name": "server.address",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "access_log_today": "$host"
+  },
+  {
+   "name": "server.port",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "no variable"
+  },
+  {
+   "name": "client.address",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "access_log_today": "$remote_addr"
+  },
+  {
+   "name": "client.port",
+   "in": [
+    "access_log"
+   ],
+   "note": "no variable"
+  },
+  {
+   "name": "user_agent.original",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "access_log_today": "$header_user_agent"
+  },
+  {
+   "name": "http.request.header",
+   "in": [
+    "access_log"
+   ],
+   "access_log_today": "$header_<name>",
+   "note": "template: http.request.header.<name>, value is a string array"
+  },
+  {
+   "name": "http.response.header",
+   "in": [
+    "access_log"
+   ],
+   "access_log_today": "$response_header_<name>",
+   "note": "template"
+  },
+  {
+   "name": "http.route",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "routes have no name to report"
+  },
+  {
+   "name": "error.type",
+   "in": [
+    "access_log",
+    "trace"
+   ],
+   "note": "set on 5xx and on a request that failed"
+  },
+  {
+   "name": "service.name",
+   "in": [
+    "resource"
+   ]
+  },
+  {
+   "name": "service.version",
+   "in": [
+    "resource"
+   ]
+  },
+  {
+   "name": "service.instance.id",
+   "in": [
+    "resource"
+   ]
+  },
+  {
+   "name": "process.pid",
+   "in": [
+    "error_log"
+   ]
+  },
+  {
+   "name": "thread.id",
+   "in": [
+    "error_log"
+   ],
+   "note": "development in semconv"
+  }
+ ],
+ "metrics": [
+  "http.server.request.duration",
+  "http.server.active_requests"
+ ],
+ "log_data_model": [
+  {
+   "name": "timestamp",
+   "in": [
+    "access_log",
+    "error_log"
+   ],
+   "access_log_today": "$time_local",
+   "note": "RFC 3339 needed; no such variable"
+  },
+  {
+   "name": "severity_text",
+   "in": [
+    "access_log",
+    "error_log"
+   ]
+  },
+  {
+   "name": "severity_number",
+   "in": [
+    "access_log",
+    "error_log"
+   ]
+  },
+  {
+   "name": "body",
+   "in": [
+    "error_log"
+   ]
+  },
+  {
+   "name": "trace_id",
+   "in": [
+    "access_log",
+    "error_log"
+   ],
+   "note": "name from compatibility/logging_trace_context"
+  },
+  {
+   "name": "span_id",
+   "in": [
+    "access_log",
+    "error_log"
+   ]
+  },
+  {
+   "name": "trace_flags",
+   "in": [
+    "access_log",
+    "error_log"
+   ]
+  }
+ ],
+ "severity": {
+  "alert": 19,
+  "error": 17,
+  "warn": 13,
+  "notice": 10,
+  "info": 9,
+  "debug": 5
+ },
+ "freeunit": [
+  {
+   "name": "unit.application.name",
+   "in": [
+    "access_log",
+    "trace"
+   ]
+  },
+  {
+   "name": "unit.application.type",
+   "in": [
+    "access_log",
+    "trace"
+   ]
+  },
+  {
+   "name": "unit.request.id",
+   "in": [
+    "access_log",
+    "error_log"
+   ],
+   "access_log_today": "$request_id"
+  },
+  {
+   "name": "unit.request.duration",
+   "in": [
+    "access_log"
+   ],
+   "access_log_today": "$request_time",
+   "note": "seconds, number; semconv has duration only as a span or metric"
+  },
+  {
+   "name": "unit.connection.id",
+   "in": [
+    "error_log"
+   ],
+   "note": "the *N in today's error log"
+  }
+ ]
+}
