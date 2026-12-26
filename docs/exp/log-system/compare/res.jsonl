@@ -1,0 +1,85 @@
+{"mode": "nolog", "th": 1, "fmt": "text", "rps": 160515, "bad": 0, "ns": 6146.881392185569, "lines": 0, "lost": 0, "total": 481665}
+{"mode": "master", "th": 1, "fmt": "text", "rps": 144156, "bad": 0, "ns": 6844.437045053044, "lines": 432590, "lost": 0, "total": 432590}
+{"mode": "A drop", "th": 1, "fmt": "text", "rps": 154188, "bad": 0, "ns": 6463.970391124255, "lines": 462685, "lost": 0, "total": 462685}
+{"mode": "B drop", "th": 1, "fmt": "text", "rps": 151963, "bad": 0, "ns": 6668.289868805784, "lines": 456010, "lost": 0, "total": 456010}
+{"mode": "A sync", "th": 1, "fmt": "text", "rps": 145907, "bad": 0, "ns": 6762.298359000368, "lines": 437843, "lost": 0, "total": 437843}
+{"mode": "B sync", "th": 1, "fmt": "text", "rps": 142252, "bad": 0, "ns": 6865.749983597184, "lines": 426876, "lost": 0, "total": 426876}
+{"mode": "nolog", "th": 4, "fmt": "text", "rps": 349663, "bad": 0, "ns": 6062.980641360396, "lines": 0, "lost": 0, "total": 1049110}
+{"mode": "master", "th": 4, "fmt": "text", "rps": 310484, "bad": 0, "ns": 7354.109497859256, "lines": 931572, "lost": 0, "total": 931572}
+{"mode": "A drop", "th": 4, "fmt": "text", "rps": 353362, "bad": 0, "ns": 5810.849308452333, "lines": 1060207, "lost": 0, "total": 1060207}
+{"mode": "B drop", "th": 4, "fmt": "text", "rps": 338776, "bad": 0, "ns": 6454.609141930558, "lines": 1016450, "lost": 0, "total": 1016450}
+{"mode": "A sync", "th": 4, "fmt": "text", "rps": 303236, "bad": 0, "ns": 7222.097640121885, "lines": 909829, "lost": 0, "total": 909829}
+{"mode": "B sync", "th": 4, "fmt": "text", "rps": 289810, "bad": 0, "ns": 7660.1911597253375, "lines": 869550, "lost": 0, "total": 869550}
+{"mode": "A wait", "th": 4, "fmt": "text", "rps": 366188, "bad": 0, "ns": 5780.273156593516, "lines": 1098686, "lost": 0, "total": 1098686}
+{"mode": "B wait", "th": 4, "fmt": "text", "rps": 343256, "bad": 0, "ns": 6467.47616938961, "lines": 1029889, "lost": 0, "total": 1029889}
+{"mode": "master", "th": 4, "fmt": "json", "rps": 243048, "bad": 0, "ns": 9037.995238251977, "lines": 729266, "lost": 0, "total": 729266}
+{"mode": "A drop", "th": 4, "fmt": "json", "rps": 355099, "bad": 0, "ns": 5923.23079854726, "lines": 1065418, "lost": 0, "total": 1065418}
+{"mode": "B drop", "th": 4, "fmt": "json", "rps": 304488, "bad": 0, "ns": 7050.086265030696, "lines": 913584, "lost": 0, "total": 913584}
+{"mode": "B sync", "th": 1, "fmt": "text", "rps": 139885, "bad": 0, "ns": 7029.583824808474, "lines": 419777, "lost": 0, "total": 419777}
+{"mode": "nolog", "th": 4, "fmt": "text", "rps": 330747, "bad": 0, "ns": 6228.3255781609505, "lines": 0, "lost": 0, "total": 992361}
+{"mode": "master", "th": 4, "fmt": "text", "rps": 284203, "bad": 0, "ns": 7717.4883211413435, "lines": 852731, "lost": 0, "total": 852731}
+{"mode": "A drop", "th": 4, "fmt": "text", "rps": 351539, "bad": 0, "ns": 5850.465145166444, "lines": 1054738, "lost": 0, "total": 1054738}
+{"mode": "B drop", "th": 4, "fmt": "text", "rps": 337966, "bad": 0, "ns": 6144.602316998356, "lines": 1014018, "lost": 0, "total": 1014018}
+{"mode": "A sync", "th": 4, "fmt": "text", "rps": 309051, "bad": 0, "ns": 7334.280318350909, "lines": 927275, "lost": 0, "total": 927275}
+{"mode": "B sync", "th": 4, "fmt": "text", "rps": 307732, "bad": 0, "ns": 7311.556809171617, "lines": 923316, "lost": 0, "total": 923316}
+{"mode": "A wait", "th": 4, "fmt": "text", "rps": 341051, "bad": 0, "ns": 6040.152352580699, "lines": 1023275, "lost": 0, "total": 1023275}
+{"mode": "B wait", "th": 4, "fmt": "text", "rps": 337990, "bad": 0, "ns": 6232.926023452371, "lines": 1014092, "lost": 0, "total": 1014092}
+{"mode": "master", "th": 4, "fmt": "json", "rps": 231568, "bad": 0, "ns": 9370.89753333794, "lines": 694825, "lost": 0, "total": 694825}
+{"mode": "A drop", "th": 4, "fmt": "json", "rps": 344041, "bad": 0, "ns": 5948.903376826212, "lines": 1032243, "lost": 0, "total": 1032243}
+{"mode": "B drop", "th": 4, "fmt": "json", "rps": 308863, "bad": 0, "ns": 7090.522335145356, "lines": 926710, "lost": 0, "total": 926710}
+{"mode": "nolog", "th": 1, "fmt": "text", "rps": 157258, "bad": 0, "ns": 6252.9940183223325, "lines": 0, "lost": 0, "total": 471894}
+{"mode": "master", "th": 1, "fmt": "text", "rps": 139699, "bad": 0, "ns": 7062.804076383271, "lines": 419218, "lost": 0, "total": 419218}
+{"mode": "A drop", "th": 1, "fmt": "text", "rps": 157638, "bad": 0, "ns": 6322.50261146847, "lines": 473034, "lost": 0, "total": 473034}
+{"mode": "B drop", "th": 1, "fmt": "text", "rps": 151616, "bad": 0, "ns": 6683.55142816941, "lines": 454970, "lost": 0, "total": 454970}
+{"mode": "A sync", "th": 1, "fmt": "text", "rps": 142914, "bad": 0, "ns": 6857.270806219125, "lines": 428862, "lost": 0, "total": 428862}
+{"mode": "A sync", "th": 4, "fmt": "text", "rps": 324942, "bad": 0, "ns": 6934.570887522491, "lines": 974948, "lost": 0, "total": 974948}
+{"mode": "B sync", "th": 4, "fmt": "text", "rps": 281472, "bad": 0, "ns": 7721.312717902077, "lines": 844537, "lost": 0, "total": 844537}
+{"mode": "A wait", "th": 4, "fmt": "text", "rps": 333545, "bad": 0, "ns": 6076.141650052216, "lines": 1000755, "lost": 0, "total": 1000755}
+{"mode": "B wait", "th": 4, "fmt": "text", "rps": 346782, "bad": 0, "ns": 6517.06259263745, "lines": 1040467, "lost": 0, "total": 1040467}
+{"mode": "master", "th": 4, "fmt": "json", "rps": 238631, "bad": 0, "ns": 9191.317696918395, "lines": 716014, "lost": 0, "total": 716014}
+{"mode": "A drop", "th": 4, "fmt": "json", "rps": 322376, "bad": 0, "ns": 6234.955455741122, "lines": 967249, "lost": 0, "total": 967249}
+{"mode": "B drop", "th": 4, "fmt": "json", "rps": 331353, "bad": 0, "ns": 6659.564472531309, "lines": 994181, "lost": 0, "total": 994181}
+{"mode": "nolog", "th": 1, "fmt": "text", "rps": 159388, "bad": 0, "ns": 6190.344735279109, "lines": 0, "lost": 0, "total": 478285}
+{"mode": "master", "th": 1, "fmt": "text", "rps": 135213, "bad": 0, "ns": 7297.128727760398, "lines": 405761, "lost": 0, "total": 405761}
+{"mode": "A drop", "th": 1, "fmt": "text", "rps": 161126, "bad": 0, "ns": 6227.010745213891, "lines": 483500, "lost": 0, "total": 483500}
+{"mode": "B drop", "th": 1, "fmt": "text", "rps": 149718, "bad": 0, "ns": 6723.751764428236, "lines": 449275, "lost": 0, "total": 449275}
+{"mode": "A sync", "th": 1, "fmt": "text", "rps": 139771, "bad": 0, "ns": 7035.317292809906, "lines": 419434, "lost": 0, "total": 419434}
+{"mode": "B sync", "th": 1, "fmt": "text", "rps": 139932, "bad": 0, "ns": 7051.043840341499, "lines": 419918, "lost": 0, "total": 419918}
+{"mode": "nolog", "th": 4, "fmt": "text", "rps": 366172, "bad": 0, "ns": 5744.112966948137, "lines": 0, "lost": 0, "total": 1098638}
+{"mode": "master", "th": 4, "fmt": "text", "rps": 274762, "bad": 0, "ns": 7982.666210514311, "lines": 824407, "lost": 0, "total": 824407}
+{"mode": "A drop", "th": 4, "fmt": "text", "rps": 347842, "bad": 0, "ns": 6027.640902095396, "lines": 1043646, "lost": 0, "total": 1043646}
+{"mode": "B drop", "th": 4, "fmt": "text", "rps": 341080, "bad": 0, "ns": 6166.686212423283, "lines": 1023362, "lost": 0, "total": 1023362}
+{"mode": "A drop", "th": 4, "fmt": "json", "rps": 346990, "bad": 0, "ns": 5965.589786449177, "lines": 1041092, "lost": 0, "total": 1041092}
+{"mode": "B drop", "th": 4, "fmt": "json", "rps": 330879, "bad": 0, "ns": 6618.733736501863, "lines": 992759, "lost": 0, "total": 992759}
+{"mode": "nolog", "th": 1, "fmt": "text", "rps": 157294, "bad": 0, "ns": 6166.795936272204, "lines": 0, "lost": 0, "total": 472003}
+{"mode": "master", "th": 1, "fmt": "text", "rps": 136983, "bad": 0, "ns": 7202.840255116815, "lines": 411069, "lost": 0, "total": 411069}
+{"mode": "A drop", "th": 1, "fmt": "text", "rps": 147389, "bad": 0, "ns": 6762.150952015867, "lines": 442287, "lost": 0, "total": 442287}
+{"mode": "B drop", "th": 1, "fmt": "text", "rps": 153035, "bad": 0, "ns": 6621.578941636445, "lines": 459227, "lost": 0, "total": 459227}
+{"mode": "A sync", "th": 1, "fmt": "text", "rps": 148001, "bad": 0, "ns": 6666.621621925978, "lines": 444123, "lost": 0, "total": 444123}
+{"mode": "B sync", "th": 1, "fmt": "text", "rps": 137313, "bad": 0, "ns": 7136.979018738211, "lines": 412059, "lost": 0, "total": 412059}
+{"mode": "nolog", "th": 4, "fmt": "text", "rps": 343271, "bad": 0, "ns": 5709.774493039027, "lines": 0, "lost": 0, "total": 1029935}
+{"mode": "master", "th": 4, "fmt": "text", "rps": 295084, "bad": 0, "ns": 7500.689069327152, "lines": 885372, "lost": 0, "total": 885372}
+{"mode": "A drop", "th": 4, "fmt": "text", "rps": 361472, "bad": 0, "ns": 5689.698418319169, "lines": 1084536, "lost": 0, "total": 1084536}
+{"mode": "B drop", "th": 4, "fmt": "text", "rps": 364069, "bad": 0, "ns": 6152.679849149475, "lines": 1092329, "lost": 0, "total": 1092329}
+{"mode": "A sync", "th": 4, "fmt": "text", "rps": 265308, "bad": 0, "ns": 8091.224790306612, "lines": 796045, "lost": 0, "total": 796045}
+{"mode": "B sync", "th": 4, "fmt": "text", "rps": 275015, "bad": 0, "ns": 8011.68421116424, "lines": 825167, "lost": 0, "total": 825167}
+{"mode": "A wait", "th": 4, "fmt": "text", "rps": 319283, "bad": 0, "ns": 6284.915472062924, "lines": 957970, "lost": 0, "total": 957970}
+{"mode": "B wait", "th": 4, "fmt": "text", "rps": 339301, "bad": 0, "ns": 6356.204864314183, "lines": 1018025, "lost": 0, "total": 1018025}
+{"mode": "master", "th": 4, "fmt": "json", "rps": 253536, "bad": 0, "ns": 8887.626740712692, "lines": 760729, "lost": 0, "total": 760729}
+{"mode": "B drop", "th": 1, "fmt": "text", "rps": 151177, "bad": 0, "ns": 6658.861246530006, "lines": 453651, "lost": 0, "total": 453651}
+{"mode": "A sync", "th": 1, "fmt": "text", "rps": 146195, "bad": 0, "ns": 6771.777420568419, "lines": 438706, "lost": 0, "total": 438706}
+{"mode": "B sync", "th": 1, "fmt": "text", "rps": 140205, "bad": 0, "ns": 7013.539697823425, "lines": 420735, "lost": 0, "total": 420735}
+{"mode": "nolog", "th": 4, "fmt": "text", "rps": 356527, "bad": 0, "ns": 5637.721687277542, "lines": 0, "lost": 0, "total": 1069703}
+{"mode": "master", "th": 4, "fmt": "text", "rps": 297745, "bad": 0, "ns": 7567.997223574983, "lines": 893357, "lost": 0, "total": 893357}
+{"mode": "A drop", "th": 4, "fmt": "text", "rps": 360496, "bad": 0, "ns": 5945.512109242081, "lines": 1081608, "lost": 0, "total": 1081608}
+{"mode": "B drop", "th": 4, "fmt": "text", "rps": 351935, "bad": 0, "ns": 6099.611197143412, "lines": 1055925, "lost": 0, "total": 1055925}
+{"mode": "A sync", "th": 4, "fmt": "text", "rps": 303094, "bad": 0, "ns": 7236.478892136873, "lines": 909403, "lost": 0, "total": 909403}
+{"mode": "B sync", "th": 4, "fmt": "text", "rps": 301802, "bad": 0, "ns": 7499.398060096796, "lines": 905528, "lost": 0, "total": 905528}
+{"mode": "A wait", "th": 4, "fmt": "text", "rps": 364713, "bad": 0, "ns": 5721.393716886063, "lines": 1094259, "lost": 0, "total": 1094259}
+{"mode": "B wait", "th": 4, "fmt": "text", "rps": 335874, "bad": 0, "ns": 6430.983047214134, "lines": 1007742, "lost": 0, "total": 1007742}
+{"mode": "master", "th": 4, "fmt": "json", "rps": 239955, "bad": 0, "ns": 9182.277232536657, "lines": 719985, "lost": 0, "total": 719985}
+{"mode": "A drop", "th": 4, "fmt": "json", "rps": 299647, "bad": 0, "ns": 6663.396151694049, "lines": 899062, "lost": 0, "total": 899062}
+{"mode": "B drop", "th": 4, "fmt": "json", "rps": 347723, "bad": 0, "ns": 6346.047476487511, "lines": 1043289, "lost": 0, "total": 1043289}
+{"mode": "nolog", "th": 1, "fmt": "text", "rps": 156237, "bad": 0, "ns": 6251.186765405549, "lines": 0, "lost": 0, "total": 468833}
+{"mode": "master", "th": 1, "fmt": "text", "rps": 142645, "bad": 0, "ns": 6893.570285206865, "lines": 428056, "lost": 0, "total": 428056}
+{"mode": "A drop", "th": 1, "fmt": "text", "rps": 156238, "bad": 0, "ns": 6379.156585892463, "lines": 468835, "lost": 0, "total": 468835}
