@@ -1,0 +1,3562 @@
+diff --git a/auto/sources b/auto/sources
+index 68e6614..aa10f87 100644
+--- a/auto/sources
++++ b/auto/sources
+@@ -78,6 +78,8 @@ NXT_LIB_SRCS=" \
+     src/nxt_controller.c \
+     src/nxt_router.c \
+     src/nxt_router_access_log.c \
++    src/nxt_access_log_format.c \
++    src/nxt_access_log_writer.c \
+     src/nxt_h1proto.c \
+     src/nxt_status.c \
+     src/nxt_http_request.c \
+diff --git a/src/nxt_access_log.h b/src/nxt_access_log.h
+new file mode 100644
+index 0000000..5d56660
+--- /dev/null
++++ b/src/nxt_access_log.h
+@@ -0,0 +1,109 @@
++/*
++ * Copyright (C) FreeUnit contributors.
++ */
++
++#ifndef _NXT_ACCESS_LOG_H_INCLUDED_
++#define _NXT_ACCESS_LOG_H_INCLUDED_
++
++
++#include <nxt_router.h>
++#include <nxt_http.h>
++
++
++/*
++ * A record format, compiled once with the configuration.  The names, the
++ * punctuation and the escaped literal text are ready bytes; a request only
++ * appends its values to one buffer.
++ */
++
++typedef struct nxt_access_log_plan_s  nxt_access_log_plan_t;
++
++/* The values of one record; "bound" is the most bytes the record can take. */
++
++#define NXT_ACCESS_LOG_INLINE_VALUES  32
++
++typedef struct {
++    nxt_str_t                 *value;
++    size_t                    bound;
++    nxt_str_t                 inline_values[NXT_ACCESS_LOG_INLINE_VALUES];
++} nxt_access_log_values_t;
++
++
++nxt_access_log_plan_t *nxt_access_log_plan_text(nxt_router_conf_t *rtcf,
++    nxt_str_t *format);
++nxt_access_log_plan_t *nxt_access_log_plan_object(nxt_router_conf_t *rtcf,
++    nxt_conf_value_t *format);
++nxt_access_log_plan_t *nxt_access_log_plan_semconv(nxt_router_conf_t *rtcf);
++
++nxt_int_t nxt_access_log_collect(nxt_task_t *task, nxt_http_request_t *r,
++    const nxt_access_log_plan_t *plan, nxt_access_log_values_t *values);
++u_char *nxt_access_log_print(nxt_task_t *task, nxt_http_request_t *r,
++    const nxt_access_log_plan_t *plan, const nxt_access_log_values_t *values,
++    u_char *p);
++
++/* The line that stands where lost records would have been. */
++#define NXT_ACCESS_LOG_MARKER_LEN  192
++
++u_char *nxt_access_log_marker(nxt_thread_t *thr, nxt_bool_t semconv, u_char *p,
++    nxt_atomic_uint_t lost);
++nxt_bool_t nxt_access_log_plan_is_semconv(const nxt_access_log_plan_t *plan);
++
++
++/*
++ * The buffer of one engine for one log: a ring with one producer, the engine
++ * thread, and one consumer, the writer thread.  "head" and "tail" only grow;
++ * the offset is the position modulo the size, a power of two.  A record is
++ * contiguous: one that does not fit before the end of the ring starts at its
++ * beginning, and "pad" is the position where the unused end starts.
++ */
++
++struct nxt_access_log_ring_s {
++    /* Written by the engine. */
++    nxt_atomic_t              tail;
++    nxt_atomic_t              pad;
++    nxt_atomic_uint_t         base;
++    nxt_atomic_uint_t         head_seen;
++    nxt_atomic_uint_t         skip;
++    uint8_t                   restart;  /* 1 bit */
++    uint8_t                   semconv;  /* 1 bit; for the marker */
++    /* Lost and not marked; the side that takes the count writes the marker. */
++    nxt_atomic_t              pending;
++    nxt_queue_t               waiting;
++    nxt_atomic_t              nwaiting;
++    nxt_work_t                work;
++
++    /* Written by the writer thread; the line of "tail" is not shared. */
++    nxt_atomic_t              head nxt_aligned(64);
++    /* Set by one side and cleared by the other, rarely. */
++    nxt_atomic_t              kicked;
++    nxt_atomic_t              waiters;
++
++    /* Constant, but "engine" changes under the writer's mutex. */
++    size_t                    size nxt_aligned(64);
++    u_char                    *start;
++    nxt_event_engine_t        *engine;
++    nxt_router_access_log_t   *log;
++    nxt_access_log_ring_t     *next;
++};
++
++
++/* The ring of this engine, or NULL: then the caller writes itself. */
++nxt_access_log_ring_t *nxt_access_log_ring_get(nxt_task_t *task,
++    nxt_router_access_log_t *log);
++u_char *nxt_access_log_ring_reserve(nxt_access_log_ring_t *ring, size_t size);
++void nxt_access_log_ring_commit(nxt_access_log_ring_t *ring, size_t size);
++/* NXT_AGAIN: the writer thread will post ring->work when there is space. */
++nxt_int_t nxt_access_log_ring_wait(nxt_access_log_ring_t *ring, size_t size);
++
++/* Neither call waits for the disk or for the reader of a pipe. */
++void nxt_access_log_writer_reopen(nxt_router_access_log_t *log, nxt_fd_t fd);
++void nxt_access_log_writer_close(nxt_router_access_log_t *log);
++
++nxt_msec_t nxt_access_log_msec(void);
++
++void nxt_access_log_engine_exit(nxt_event_engine_t *engine);
++/* Waits a bounded time for the last records. */
++void nxt_access_log_writer_stop(nxt_task_t *task);
++
++
++#endif /* _NXT_ACCESS_LOG_H_INCLUDED_ */
+diff --git a/src/nxt_access_log_format.c b/src/nxt_access_log_format.c
+new file mode 100644
+index 0000000..36a9d94
+--- /dev/null
++++ b/src/nxt_access_log_format.c
+@@ -0,0 +1,1071 @@
++
++/*
++ * Copyright (C) FreeUnit contributors.
++ */
++
++#include <nxt_access_log.h>
++#include <nxt_h1proto.h>
++
++
++typedef enum {
++    /* The handler gives a pointer to bytes that exist already. */
++    NXT_ACCESS_LOG_VAR = 0,
++    /* $request_id: one value for a request, also in a response header. */
++    NXT_ACCESS_LOG_CACHED,
++    NXT_ACCESS_LOG_TSTR,
++
++    /* Printed into the record, with no memory in between. */
++    NXT_ACCESS_LOG_STATUS,
++    NXT_ACCESS_LOG_BODY_BYTES,
++    NXT_ACCESS_LOG_DURATION,
++    NXT_ACCESS_LOG_TIME_LOCAL,
++    NXT_ACCESS_LOG_TIME_UTC,
++} nxt_access_log_kind_t;
++
++
++typedef enum {
++    NXT_ACCESS_LOG_RAW = 0,
++    NXT_ACCESS_LOG_ESCAPE_TEXT,
++    NXT_ACCESS_LOG_ESCAPE_JSON,
++} nxt_access_log_escape_t;
++
++
++typedef struct {
++    nxt_str_t                 prefix;
++    nxt_str_t                 suffix;
++    nxt_var_handler_t         handler;
++    void                      *data;
++    nxt_tstr_t                *tstr;
++    uint32_t                  index;
++    uint8_t                   kind;      /* nxt_access_log_kind_t */
++    uint8_t                   escape;    /* nxt_access_log_escape_t */
++    /* An absent value removes the prefix and the suffix; if not, it is "-". */
++    uint8_t                   optional;  /* 1 bit */
++} nxt_access_log_op_t;
++
++
++struct nxt_access_log_plan_s {
++    nxt_access_log_op_t       *op;
++    nxt_uint_t                nops;
++    nxt_str_t                 tail;
++    /* The literal bytes and the longest numbers. */
++    size_t                    fixed;
++    uint8_t                   semconv;  /* 1 bit */
++    /* $request_id can be used again by this record, so it needs the cache. */
++    uint8_t                   repeated; /* 1 bit */
++};
++
++
++typedef struct {
++    nxt_router_conf_t         *rtcf;
++    nxt_array_t               *ops;
++    /* Literal bytes before the next value. */
++    u_char                    *start;
++    u_char                    *end;
++} nxt_access_log_compile_t;
++
++
++/* More than any number or date that is printed into the record. */
++#define NXT_ACCESS_LOG_NUMBER_LEN  40
++
++
++static nxt_int_t nxt_access_log_compile_init(nxt_access_log_compile_t *c,
++    nxt_router_conf_t *rtcf, size_t length);
++static nxt_int_t nxt_access_log_compile_literal(nxt_access_log_compile_t *c,
++    nxt_str_t *str);
++static nxt_int_t nxt_access_log_compile_template(nxt_access_log_compile_t *c,
++    nxt_str_t *str, nxt_access_log_escape_t escape);
++static nxt_access_log_plan_t *nxt_access_log_compile_done(
++    nxt_access_log_compile_t *c);
++static u_char *nxt_access_log_json_escape(u_char *p, const u_char *src,
++    size_t length);
++static u_char *nxt_access_log_uint(u_char *p, uint64_t n);
++static u_char *nxt_access_log_time_utc(nxt_thread_t *thr, u_char *p);
++
++
++static nxt_int_t
++nxt_access_log_compile_init(nxt_access_log_compile_t *c,
++    nxt_router_conf_t *rtcf, size_t length)
++{
++    c->rtcf = rtcf;
++
++    c->ops = nxt_array_create(rtcf->mem_pool, 16, sizeof(nxt_access_log_op_t));
++    if (nxt_slow_path(c->ops == NULL)) {
++        return NXT_ERROR;
++    }
++
++    c->start = nxt_mp_nget(rtcf->mem_pool, length);
++    if (nxt_slow_path(c->start == NULL)) {
++        return NXT_ERROR;
++    }
++
++    c->end = c->start;
++
++    return NXT_OK;
++}
++
++
++static nxt_access_log_op_t *
++nxt_access_log_compile_op(nxt_access_log_compile_t *c)
++{
++    nxt_access_log_op_t  *op;
++
++    op = nxt_array_zero_add(c->ops);
++    if (nxt_slow_path(op == NULL)) {
++        return NULL;
++    }
++
++    op->prefix.start = c->start;
++    op->prefix.length = c->end - c->start;
++    c->start = c->end;
++
++    return op;
++}
++
++
++/* A literal in a JSON string; the memory was taken for the longest result. */
++
++static nxt_int_t
++nxt_access_log_compile_literal(nxt_access_log_compile_t *c, nxt_str_t *str)
++{
++    c->end = nxt_access_log_json_escape(c->end, str->start, str->length);
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_access_log_compile_template(nxt_access_log_compile_t *c, nxt_str_t *str,
++    nxt_access_log_escape_t escape)
++{
++    u_char               *p, *end, *next;
++    nxt_str_t            part;
++    nxt_uint_t           i;
++    nxt_var_ref_t        *ref;
++    nxt_tstr_flags_t     flags;
++    nxt_access_log_op_t  *op;
++
++    static const struct {
++        nxt_str_t        name;
++        uint8_t          kind;
++    } direct[] = {
++        { nxt_string("status"),          NXT_ACCESS_LOG_STATUS },
++        { nxt_string("body_bytes_sent"), NXT_ACCESS_LOG_BODY_BYTES },
++        { nxt_string("request_time"),    NXT_ACCESS_LOG_DURATION },
++        { nxt_string("time_local"),      NXT_ACCESS_LOG_TIME_LOCAL },
++        { nxt_string("request_id"),      NXT_ACCESS_LOG_CACHED },
++    };
++
++    if (nxt_tstr_is_js(str)) {
++        op = nxt_access_log_compile_op(c);
++        if (nxt_slow_path(op == NULL)) {
++            return NXT_ERROR;
++        }
++
++        flags = NXT_TSTR_LOGGING;
++
++        if (escape == NXT_ACCESS_LOG_ESCAPE_TEXT) {
++            flags |= NXT_TSTR_ESCAPE;
++            escape = NXT_ACCESS_LOG_RAW;
++        }
++
++        op->kind = NXT_ACCESS_LOG_TSTR;
++        op->escape = escape;
++
++        op->tstr = nxt_tstr_compile(c->rtcf->tstr_state, str, flags);
++
++        return (op->tstr != NULL) ? NXT_OK : NXT_ERROR;
++    }
++
++    p = str->start;
++    end = p + str->length;
++
++    while (p < end) {
++        next = nxt_var_next_part(p, end, &part);
++
++        if (nxt_slow_path(next == NULL)) {
++            /* The validator has accepted the syntax. */
++            return NXT_ERROR;
++        }
++
++        if (part.start == NULL || nxt_str_eq(&part, "dollar", 6)) {
++
++            if (part.start == NULL) {
++                part.start = p;
++                part.length = next - p;
++
++            } else {
++                nxt_str_set(&part, "$");
++            }
++
++            if (escape == NXT_ACCESS_LOG_ESCAPE_JSON) {
++                (void) nxt_access_log_compile_literal(c, &part);
++
++            } else {
++                c->end = nxt_cpymem(c->end, part.start, part.length);
++            }
++
++            p = next;
++            continue;
++        }
++
++        op = nxt_access_log_compile_op(c);
++        if (nxt_slow_path(op == NULL)) {
++            return NXT_ERROR;
++        }
++
++        ref = nxt_var_ref(c->rtcf->tstr_state, &part);
++        if (nxt_slow_path(ref == NULL)) {
++            return NXT_ERROR;
++        }
++
++        op->kind = NXT_ACCESS_LOG_VAR;
++        op->escape = escape;
++        op->handler = ref->handler;
++        op->data = ref->data;
++        op->index = ref->index;
++
++        for (i = 0; i < nxt_nitems(direct); i++) {
++            if (nxt_strstr_eq(&part, &direct[i].name)) {
++                op->kind = direct[i].kind;
++                break;
++            }
++        }
++
++        p = next;
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_access_log_plan_t *
++nxt_access_log_compile_done(nxt_access_log_compile_t *c)
++{
++    nxt_uint_t             i, n;
++    nxt_access_log_op_t    *op;
++    nxt_access_log_plan_t  *plan;
++
++    plan = nxt_mp_zget(c->rtcf->mem_pool, sizeof(nxt_access_log_plan_t));
++    if (nxt_slow_path(plan == NULL)) {
++        return NULL;
++    }
++
++    *c->end++ = '\n';
++
++    plan->tail.start = c->start;
++    plan->tail.length = c->end - c->start;
++
++    op = c->ops->elts;
++
++    plan->op = op;
++    plan->nops = c->ops->nelts;
++    plan->fixed = plan->tail.length;
++
++    n = 0;
++
++    for (i = 0; i < plan->nops; i++) {
++        /* A JS template can read any variable. */
++        n += (op[i].kind == NXT_ACCESS_LOG_CACHED)
++             + 2 * (op[i].kind == NXT_ACCESS_LOG_TSTR);
++
++        plan->fixed += op[i].prefix.length + op[i].suffix.length;
++
++        if (op[i].kind >= NXT_ACCESS_LOG_STATUS) {
++            plan->fixed += NXT_ACCESS_LOG_NUMBER_LEN;
++        }
++    }
++
++    plan->repeated = (n > 1);
++
++    return plan;
++}
++
++
++nxt_access_log_plan_t *
++nxt_access_log_plan_text(nxt_router_conf_t *rtcf, nxt_str_t *format)
++{
++    nxt_access_log_compile_t  c;
++
++    if (nxt_slow_path(nxt_access_log_compile_init(&c, rtcf, format->length + 1)
++                      != NXT_OK))
++    {
++        return NULL;
++    }
++
++    if (nxt_slow_path(nxt_access_log_compile_template(&c, format,
++                                                 NXT_ACCESS_LOG_ESCAPE_TEXT)
++                      != NXT_OK))
++    {
++        return NULL;
++    }
++
++    return nxt_access_log_compile_done(&c);
++}
++
++
++nxt_access_log_plan_t *
++nxt_access_log_plan_object(nxt_router_conf_t *rtcf, nxt_conf_value_t *format)
++{
++    size_t                    length;
++    uint32_t                  i, n, next;
++    nxt_str_t                 name, str;
++    nxt_conf_value_t          *value;
++    nxt_access_log_compile_t  c;
++
++    n = nxt_conf_object_members_count(format);
++
++    /* "{", "}" and "\n". */
++    length = 3;
++
++    for (i = 0, next = 0; i < n; i++) {
++        value = nxt_conf_next_object_member(format, &name, &next);
++        nxt_conf_get_string(value, &str);
++
++        /* An escaped byte takes at most six; "," and four quotes and ":". */
++        length += (name.length + str.length) * 6 + 6;
++    }
++
++    if (nxt_slow_path(nxt_access_log_compile_init(&c, rtcf, length)
++                      != NXT_OK))
++    {
++        return NULL;
++    }
++
++    *c.end++ = '{';
++
++    for (i = 0, next = 0; i < n; i++) {
++        value = nxt_conf_next_object_member(format, &name, &next);
++        nxt_conf_get_string(value, &str);
++
++        if (i != 0) {
++            *c.end++ = ',';
++        }
++
++        *c.end++ = '"';
++        (void) nxt_access_log_compile_literal(&c, &name);
++        c.end = nxt_cpymem(c.end, "\":\"", 3);
++
++        if (nxt_slow_path(nxt_access_log_compile_template(&c, &str,
++                                                 NXT_ACCESS_LOG_ESCAPE_JSON)
++                          != NXT_OK))
++        {
++            return NULL;
++        }
++
++        *c.end++ = '"';
++    }
++
++    *c.end++ = '}';
++
++    return nxt_access_log_compile_done(&c);
++}
++
++
++/*
++ * The "json" shorthand of freeunit pull request 196: the names of the
++ * OpenTelemetry semantic conventions.  The record is the same byte for byte.
++ */
++
++static nxt_int_t
++nxt_access_log_url_scheme(nxt_task_t *task, nxt_str_t *str, void *ctx,
++    void *data)
++{
++    nxt_http_request_t  *r;
++
++    r = ctx;
++
++    if (r->tls) {
++        nxt_str_set(str, "https");
++
++    } else {
++        nxt_str_set(str, "http");
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_access_log_method(nxt_task_t *task, nxt_str_t *str, void *ctx, void *data)
++{
++    nxt_http_request_t  *r;
++
++    r = ctx;
++
++    if (r->method != NULL) {
++        *str = *r->method;
++
++    } else {
++        nxt_str_null(str);
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_access_log_url_path(nxt_task_t *task, nxt_str_t *str, void *ctx,
++    void *data)
++{
++    u_char              *query;
++    nxt_http_request_t  *r;
++
++    r = ctx;
++
++    *str = r->target;
++
++    if (str->length != 0) {
++        query = memchr(str->start, '?', str->length);
++
++        if (query != NULL) {
++            str->length = query - str->start;
++        }
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_access_log_url_query(nxt_task_t *task, nxt_str_t *str, void *ctx,
++    void *data)
++{
++    u_char              *p, *end, *amp, *eq, *out, *dst;
++    size_t              length;
++    nxt_uint_t          i;
++    nxt_bool_t          found;
++    nxt_http_request_t  *r;
++
++    static const nxt_str_t  keys[] = {
++        nxt_string("X-Amz-Signature"),
++        nxt_string("X-Amz-Credential"),
++        nxt_string("X-Amz-Security-Token"),
++        nxt_string("X-Goog-Signature"),
++        nxt_string("AWSAccessKeyId"),
++        nxt_string("Signature"),
++        nxt_string("sig"),
++    };
++
++    r = ctx;
++
++    nxt_str_null(str);
++
++    if (r->target.length == 0) {
++        return NXT_OK;
++    }
++
++    p = memchr(r->target.start, '?', r->target.length);
++    if (p == NULL) {
++        return NXT_OK;
++    }
++
++    p++;
++    end = r->target.start + r->target.length;
++
++    str->start = p;
++    str->length = end - p;
++
++    out = NULL;
++    dst = NULL;
++
++    while (p < end) {
++        amp = memchr(p, '&', end - p);
++        if (amp == NULL) {
++            amp = end;
++        }
++
++        eq = memchr(p, '=', amp - p);
++        found = 0;
++
++        if (eq != NULL && amp - eq > 1) {
++            length = eq - p;
++
++            for (i = 0; i < nxt_nitems(keys); i++) {
++                if (length == keys[i].length
++                    && memcmp(p, keys[i].start, length) == 0)
++                {
++                    found = 1;
++                    break;
++                }
++            }
++        }
++
++        if (found && out == NULL) {
++            out = nxt_mp_nget(r->mem_pool, str->length * 3 + 8);
++            if (nxt_slow_path(out == NULL)) {
++                return NXT_ERROR;
++            }
++
++            dst = nxt_cpymem(out, str->start, p - str->start);
++        }
++
++        if (out != NULL) {
++            if (found) {
++                dst = nxt_cpymem(dst, p, eq + 1 - p);
++                dst = nxt_cpymem(dst, "REDACTED", 8);
++
++            } else {
++                dst = nxt_cpymem(dst, p, amp - p);
++            }
++
++            if (amp < end) {
++                *dst++ = '&';
++            }
++        }
++
++        p = amp + 1;
++    }
++
++    if (out != NULL) {
++        str->start = out;
++        str->length = dst - out;
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_access_log_protocol_version(nxt_task_t *task, nxt_str_t *str, void *ctx,
++    void *data)
++{
++    nxt_http_request_t  *r;
++
++    r = ctx;
++
++    /* "HTTP/1.1" -> "1.1" */
++
++    if (r->version.length > 5 && memcmp(r->version.start, "HTTP/", 5) == 0) {
++        str->start = r->version.start + 5;
++        str->length = r->version.length - 5;
++
++    } else {
++        nxt_str_null(str);
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_access_log_client_address(nxt_task_t *task, nxt_str_t *str, void *ctx,
++    void *data)
++{
++    nxt_http_request_t  *r;
++
++    r = ctx;
++
++    if (r->remote != NULL) {
++        str->start = nxt_sockaddr_address(r->remote);
++        str->length = r->remote->address_length;
++
++    } else {
++        nxt_str_null(str);
++    }
++
++    return NXT_OK;
++}
++
++
++nxt_access_log_plan_t *
++nxt_access_log_plan_semconv(nxt_router_conf_t *rtcf)
++{
++    size_t                    length;
++    nxt_uint_t                i;
++    nxt_var_ref_t             *ref;
++    nxt_access_log_op_t       *op;
++    nxt_access_log_plan_t     *plan;
++    nxt_access_log_compile_t  c;
++
++    static const nxt_str_t  empty = nxt_string("");
++
++    static const struct {
++        nxt_str_t             prefix;
++        nxt_str_t             suffix;
++        nxt_str_t             var;
++        nxt_var_handler_t     handler;
++        uint8_t               kind;
++    } field[] = {
++        { nxt_string("{\"timestamp\":\""),
++          nxt_string("\",\"severity_text\":\"info\",\"severity_number\":9"),
++          nxt_string(""), NULL, NXT_ACCESS_LOG_TIME_UTC },
++        { nxt_string(",\"http.request.method\":\""), nxt_string("\""),
++          nxt_string(""), nxt_access_log_method, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"url.scheme\":\""), nxt_string("\""),
++          nxt_string(""), nxt_access_log_url_scheme, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"url.path\":\""), nxt_string("\""),
++          nxt_string(""), nxt_access_log_url_path, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"url.query\":\""), nxt_string("\""),
++          nxt_string(""), nxt_access_log_url_query, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"network.protocol.version\":\""), nxt_string("\""),
++          nxt_string(""), nxt_access_log_protocol_version,
++          NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"server.address\":\""), nxt_string("\""),
++          nxt_string("host"), NULL, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"client.address\":\""), nxt_string("\""),
++          nxt_string(""), nxt_access_log_client_address, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"user_agent.original\":\""), nxt_string("\""),
++          nxt_string("header_user_agent"), NULL, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"http.request.header.referer\":[\""),
++          nxt_string("\"]"),
++          nxt_string("header_referer"), NULL, NXT_ACCESS_LOG_VAR },
++        { nxt_string(",\"http.response.status_code\":"), nxt_string(""),
++          nxt_string(""), NULL, NXT_ACCESS_LOG_STATUS },
++        { nxt_string(",\"http.response.body.size\":"), nxt_string(""),
++          nxt_string(""), NULL, NXT_ACCESS_LOG_BODY_BYTES },
++        { nxt_string(",\"unit.request.id\":\""), nxt_string("\""),
++          nxt_string("request_id"), NULL, NXT_ACCESS_LOG_CACHED },
++        { nxt_string(",\"unit.request.duration\":"), nxt_string("}"),
++          nxt_string(""), NULL, NXT_ACCESS_LOG_DURATION },
++    };
++
++    /* Only the "\n" is made here. */
++    length = 1;
++
++    if (nxt_slow_path(nxt_access_log_compile_init(&c, rtcf, length)
++                      != NXT_OK))
++    {
++        return NULL;
++    }
++
++    for (i = 0; i < nxt_nitems(field); i++) {
++        op = nxt_access_log_compile_op(&c);
++        if (nxt_slow_path(op == NULL)) {
++            return NULL;
++        }
++
++        op->prefix = field[i].prefix;
++        op->suffix = field[i].suffix;
++        op->handler = field[i].handler;
++        op->kind = field[i].kind;
++        op->escape = NXT_ACCESS_LOG_ESCAPE_JSON;
++        op->optional = 1;
++
++        if (!nxt_strstr_eq(&field[i].var, &empty)) {
++            ref = nxt_var_ref(rtcf->tstr_state, (nxt_str_t *) &field[i].var);
++            if (nxt_slow_path(ref == NULL)) {
++                return NULL;
++            }
++
++            op->handler = ref->handler;
++            op->data = ref->data;
++            op->index = ref->index;
++        }
++    }
++
++    plan = nxt_access_log_compile_done(&c);
++
++    if (nxt_fast_path(plan != NULL)) {
++        plan->semconv = 1;
++    }
++
++    return plan;
++}
++
++
++/*
++ * The first pass takes the values, which are pointers into the request, and
++ * bounds the record.  Nothing is copied, and only $request_id, a redacted
++ * query and a JS template take memory.
++ */
++
++nxt_int_t
++nxt_access_log_collect(nxt_task_t *task, nxt_http_request_t *r,
++    const nxt_access_log_plan_t *plan, nxt_access_log_values_t *values)
++{
++    size_t                     size;
++    nxt_int_t                  ret;
++    nxt_str_t                  *v, *cached;
++    nxt_router_conf_t          *rtcf;
++    const nxt_access_log_op_t  *op, *end;
++
++    static const uint8_t  factor[] = { 1, 4, 6 };
++
++    v = values->inline_values;
++
++    if (nxt_slow_path(plan->nops > NXT_ACCESS_LOG_INLINE_VALUES)) {
++        v = nxt_mp_nget(r->mem_pool, plan->nops * sizeof(nxt_str_t));
++        if (nxt_slow_path(v == NULL)) {
++            return NXT_ERROR;
++        }
++    }
++
++    values->value = v;
++    size = plan->fixed;
++
++    op = plan->op;
++    end = op + plan->nops;
++
++    for ( /* void */ ; op < end; op++, v++) {
++
++        switch (op->kind) {
++
++        case NXT_ACCESS_LOG_VAR:
++            ret = op->handler(task, v, r, op->data);
++            if (nxt_slow_path(ret != NXT_OK)) {
++                return NXT_ERROR;
++            }
++
++            break;
++
++        case NXT_ACCESS_LOG_CACHED:
++            if (!plan->repeated
++                && nxt_lvlhsh_is_empty(&r->tstr_cache.var.hash))
++            {
++                /* Nothing has used it, and nothing will after the log. */
++                ret = op->handler(task, v, r, op->data);
++                if (nxt_slow_path(ret != NXT_OK)) {
++                    return NXT_ERROR;
++                }
++
++                break;
++            }
++
++            rtcf = r->conf->socket_conf->router_conf;
++
++            cached = nxt_var_ref_value(task, rtcf->tstr_state,
++                                       &r->tstr_cache.var, op->index, r);
++            if (nxt_slow_path(cached == NULL)) {
++                return NXT_ERROR;
++            }
++
++            *v = *cached;
++            break;
++
++        case NXT_ACCESS_LOG_TSTR:
++            rtcf = r->conf->socket_conf->router_conf;
++
++            ret = nxt_tstr_query_init(&r->tstr_query, rtcf->tstr_state,
++                                      &r->tstr_cache, r, r->mem_pool);
++            if (nxt_slow_path(ret != NXT_OK)) {
++                return NXT_ERROR;
++            }
++
++            ret = nxt_tstr_query(task, r->tstr_query, op->tstr, v);
++            if (nxt_slow_path(ret != NXT_OK)) {
++                return NXT_ERROR;
++            }
++
++            size += v->length * factor[op->escape];
++            continue;
++
++        default:
++            continue;
++        }
++
++        if (v->start == NULL) {
++            /* Zero is an absent value; "optional" leaves it out. */
++            v->length = 0;
++
++            if (!op->optional) {
++                nxt_str_set(v, "-");
++            }
++
++        } else if (v->length == 0 && op->optional) {
++            v->start = NULL;
++        }
++
++        size += v->length * factor[op->escape];
++    }
++
++    values->bound = size;
++
++    return NXT_OK;
++}
++
++
++/* The second pass; "p" has values->bound bytes. */
++
++u_char *
++nxt_access_log_print(nxt_task_t *task, nxt_http_request_t *r,
++    const nxt_access_log_plan_t *plan, const nxt_access_log_values_t *values,
++    u_char *p)
++{
++    int                        status;
++    uint64_t                   ms;
++    nxt_off_t                  bytes;
++    nxt_thread_t               *thr;
++    const nxt_str_t            *v;
++    const nxt_access_log_op_t  *op, *end;
++
++    v = values->value;
++    op = plan->op;
++    end = op + plan->nops;
++    thr = task->thread;
++
++    for ( /* void */ ; op < end; op++, v++) {
++
++        if (op->kind <= NXT_ACCESS_LOG_TSTR) {
++
++            if (op->optional && v->start == NULL) {
++                continue;
++            }
++
++            p = nxt_cpymem(p, op->prefix.start, op->prefix.length);
++
++            if (op->escape == NXT_ACCESS_LOG_ESCAPE_JSON) {
++                p = nxt_access_log_json_escape(p, v->start, v->length);
++
++            } else if (op->escape == NXT_ACCESS_LOG_ESCAPE_TEXT) {
++                p = nxt_var_escape(p, v->start, v->length);
++
++            } else {
++                p = nxt_cpymem(p, v->start, v->length);
++            }
++
++            p = nxt_cpymem(p, op->suffix.start, op->suffix.length);
++
++            continue;
++        }
++
++        p = nxt_cpymem(p, op->prefix.start, op->prefix.length);
++
++        switch (op->kind) {
++
++        case NXT_ACCESS_LOG_STATUS:
++            status = r->status;
++
++            if (nxt_fast_path(status >= 100 && status <= 999)) {
++                p[0] = '0' + status / 100;
++                p[1] = '0' + status / 10 % 10;
++                p[2] = '0' + status % 10;
++                p += 3;
++
++            } else if (plan->semconv) {
++                p = nxt_access_log_uint(p, status);
++
++            } else {
++                p = nxt_sprintf(p, p + 3, "%03d", status);
++            }
++
++            break;
++
++        case NXT_ACCESS_LOG_BODY_BYTES:
++            bytes = nxt_http_proto[r->protocol].body_bytes_sent(task, r->proto);
++            p = nxt_access_log_uint(p, bytes);
++            break;
++
++        case NXT_ACCESS_LOG_DURATION:
++            ms = (nxt_thread_monotonic_time(thr) - r->start_time) / 1000000;
++            p = nxt_access_log_uint(p, ms / 1000);
++            ms %= 1000;
++            p[0] = '.';
++            p[1] = '0' + ms / 100;
++            p[2] = '0' + ms / 10 % 10;
++            p[3] = '0' + ms % 10;
++            p += 4;
++            break;
++
++        case NXT_ACCESS_LOG_TIME_LOCAL:
++            p = nxt_http_time_local(thr, p);
++            break;
++
++        case NXT_ACCESS_LOG_TIME_UTC:
++            p = nxt_access_log_time_utc(thr, p);
++            break;
++        }
++
++        p = nxt_cpymem(p, op->suffix.start, op->suffix.length);
++    }
++
++    return nxt_cpymem(p, plan->tail.start, plan->tail.length);
++}
++
++
++u_char *
++nxt_access_log_marker(nxt_thread_t *thr, nxt_bool_t semconv, u_char *p,
++    nxt_atomic_uint_t lost)
++{
++    u_char  *end;
++
++    end = p + NXT_ACCESS_LOG_MARKER_LEN;
++
++    if (!semconv) {
++        return nxt_sprintf(p, end, "#freeunit: lost %uA record(s)\n", lost);
++    }
++
++    /* A reader of JSON lines must be able to parse this line too. */
++
++    p = nxt_cpymem(p, "{\"timestamp\":\"", 14);
++    p = nxt_access_log_time_utc(thr, p);
++
++    return nxt_sprintf(p, end, "\",\"severity_text\":\"warn\","
++                       "\"severity_number\":13,"
++                       "\"body\":\"access log records lost\","
++                       "\"unit.access_log.lost\":%uA}\n", lost);
++}
++
++
++nxt_bool_t
++nxt_access_log_plan_is_semconv(const nxt_access_log_plan_t *plan)
++{
++    return plan->semconv;
++}
++
++
++static u_char *
++nxt_access_log_uint(u_char *p, uint64_t n)
++{
++    u_char  *b;
++    u_char  buf[20];
++
++    b = buf + sizeof(buf);
++
++    do {
++        *--b = '0' + n % 10;
++        n /= 10;
++    } while (n != 0);
++
++    return nxt_cpymem(p, b, buf + sizeof(buf) - b);
++}
++
++
++static u_char *
++nxt_access_log_date_utc(u_char *buf, nxt_realtime_t *now, struct tm *tm,
++    size_t size, const char *format)
++{
++    return nxt_sprintf(buf, buf + size, format,
++                       tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
++                       tm->tm_hour, tm->tm_min, tm->tm_sec);
++}
++
++
++/* RFC 3339; the date up to the second is made once a second. */
++
++static u_char *
++nxt_access_log_time_utc(nxt_thread_t *thr, u_char *p)
++{
++    nxt_uint_t  ms;
++
++    static nxt_time_string_t  date_cache = {
++        (nxt_atomic_uint_t) -1,
++        nxt_access_log_date_utc,
++        "%4d-%02d-%02dT%02d:%02d:%02d.",
++        nxt_length("2026-12-31T19:40:00."),
++        NXT_THREAD_TIME_GMT,
++        NXT_THREAD_TIME_SEC,
++    };
++
++    ms = nxt_thread_realtime_msec(thr);
++
++    p = nxt_thread_time_string(thr, &date_cache, p);
++
++    p[0] = '0' + ms / 100;
++    p[1] = '0' + ms / 10 % 10;
++    p[2] = '0' + ms % 10;
++    p[3] = 'Z';
++
++    return p + 4;
++}
++
++
++/*
++ * The bytes of a JSON string (RFC 8259).  The result is that of
++ * nxt_utf8_sanitize() and nxt_conf_json_escape() in one pass: each byte that
++ * is not valid UTF-8 becomes U+FFFD.  Eight clean ASCII bytes, the common
++ * case, are tested and copied at once.  A byte becomes at most six.
++ */
++
++#define NXT_ACCESS_LOG_ONES  ((uint64_t) 0x0101010101010101ULL)
++#define NXT_ACCESS_LOG_HIGH  ((uint64_t) 0x8080808080808080ULL)
++
++static u_char *
++nxt_access_log_json_escape(u_char *p, const u_char *src, size_t length)
++{
++    u_char        c;
++    uint64_t      w;
++    const u_char  *end, *seq;
++
++    static const u_char  hex[] = "0123456789ABCDEF";
++
++    end = src + length;
++
++    while (src < end) {
++
++        while (end - src >= 8) {
++            nxt_memcpy(&w, src, 8);
++
++            /* As in nxt_var_escape_word(), but DEL is copied. */
++
++            if (((w | (w - NXT_ACCESS_LOG_ONES * 0x20)
++                    | ((w ^ NXT_ACCESS_LOG_ONES * '"') - NXT_ACCESS_LOG_ONES)
++                    | ((w ^ NXT_ACCESS_LOG_ONES * '\\') - NXT_ACCESS_LOG_ONES))
++                 & NXT_ACCESS_LOG_HIGH) != 0)
++            {
++                break;
++            }
++
++            nxt_memcpy(p, &w, 8);
++            p += 8;
++            src += 8;
++        }
++
++        if (src == end) {
++            break;
++        }
++
++        /* One character, then the words are tried again. */
++
++        c = *src;
++
++        if (nxt_fast_path(c >= 0x20 && c < 0x80)) {
++
++            if (c == '"' || c == '\\') {
++                *p++ = '\\';
++            }
++
++            *p++ = c;
++            src++;
++
++            continue;
++        }
++
++        if (c >= 0x80) {
++            seq = src;
++
++            if (nxt_utf8_decode(&seq, end) == 0xFFFFFFFF) {
++                *p++ = 0xEF; *p++ = 0xBF; *p++ = 0xBD;
++                src++;
++
++            } else {
++                p = nxt_cpymem(p, src, seq - src);
++                src = seq;
++            }
++
++            continue;
++        }
++
++        *p++ = '\\';
++        src++;
++
++        switch (c) {
++        case '\n':
++            *p++ = 'n';
++            break;
++
++        case '\r':
++            *p++ = 'r';
++            break;
++
++        case '\t':
++            *p++ = 't';
++            break;
++
++        case '\b':
++            *p++ = 'b';
++            break;
++
++        case '\f':
++            *p++ = 'f';
++            break;
++
++        default:
++            *p++ = 'u'; *p++ = '0'; *p++ = '0';
++            *p++ = hex[c >> 4];
++            *p++ = hex[c & 0xF];
++        }
++    }
++
++    return p;
++}
+diff --git a/src/nxt_access_log_writer.c b/src/nxt_access_log_writer.c
+new file mode 100644
+index 0000000..0d37273
+--- /dev/null
++++ b/src/nxt_access_log_writer.c
+@@ -0,0 +1,1058 @@
++
++/*
++ * Copyright (C) FreeUnit contributors.
++ */
++
++#include <nxt_access_log.h>
++
++
++/*
++ * One thread of the router writes all buffered access logs.  An engine puts
++ * records into its own ring and never waits for the disk.
++ *
++ * The thread writes at once when it was idle, and then every
++ * NXT_ACCESS_LOG_TICK while records come, or earlier when a ring is a quarter
++ * full.  So a busy server makes no wakeup per record, and a record waits at
++ * most one tick in memory.
++ *
++ * What is in a ring is never dropped.  A write that fails or ends early is
++ * continued later at the same byte, so there is no torn line to repair: only
++ * this thread writes the file.  When a ring is full, the engine drops the new
++ * record and counts it, or the request waits.
++ */
++
++#define NXT_ACCESS_LOG_TICK      10       /* ms */
++#define NXT_ACCESS_LOG_RETRY     100      /* ms, after an error */
++#define NXT_ACCESS_LOG_STOP      1000     /* ms, for the last records */
++#define NXT_ACCESS_LOG_WRITE_MAX (256 * 1024)
++
++
++typedef struct {
++    nxt_thread_mutex_t        mutex;
++    nxt_thread_cond_t         cond;
++    nxt_thread_cond_t         done_cond;
++
++    /* A new log and a new ring are put first; only the thread removes. */
++    nxt_atomic_t              logs;
++
++    /* The thread sleeps and a new record must wake it. */
++    nxt_atomic_t              idle;
++
++    uint8_t                   started;   /* 1 bit, under the mutex */
++    uint8_t                   signaled;  /* 1 bit, under the mutex */
++    uint8_t                   stop;      /* 1 bit, under the mutex */
++    uint8_t                   done;      /* 1 bit, under the mutex */
++} nxt_access_log_thread_t;
++
++
++typedef enum {
++    NXT_ACCESS_LOG_EMPTY = 0,
++    NXT_ACCESS_LOG_WRITTEN,
++    NXT_ACCESS_LOG_BLOCKED,
++    NXT_ACCESS_LOG_FAILED,
++} nxt_access_log_result_t;
++
++
++static nxt_access_log_thread_t  nxt_access_log_thread = {
++    .mutex = PTHREAD_MUTEX_INITIALIZER,
++    .cond = PTHREAD_COND_INITIALIZER,
++    .done_cond = PTHREAD_COND_INITIALIZER,
++};
++
++
++static nxt_int_t nxt_access_log_thread_start(void);
++static void nxt_access_log_thread_main(void *data);
++static nxt_access_log_result_t nxt_access_log_drain(
++    nxt_router_access_log_t *log);
++static nxt_access_log_result_t nxt_access_log_ring_drain(
++    nxt_router_access_log_t *log, nxt_access_log_ring_t *ring);
++static void nxt_access_log_mark(nxt_router_access_log_t *log,
++    nxt_access_log_ring_t *ring);
++static void nxt_access_log_reopen(nxt_router_access_log_t *log);
++static void nxt_access_log_ring_consume(nxt_access_log_ring_t *ring,
++    nxt_atomic_uint_t head);
++static void nxt_access_log_free(nxt_router_access_log_t *log);
++static nxt_uint_t nxt_access_log_left(nxt_router_access_log_t *log);
++static nxt_bool_t nxt_access_log_is_empty(nxt_router_access_log_t *log);
++static void nxt_access_log_wake(void);
++static void nxt_access_log_timedwait(nxt_thread_cond_t *cond, nxt_msec_t ms);
++
++
++#define nxt_access_log_first(head)                                            \
++    ((void *) nxt_atomic_load_acquire(head))
++
++
++/* The engine's side. */
++
++nxt_access_log_ring_t *
++nxt_access_log_ring_get(nxt_task_t *task, nxt_router_access_log_t *log)
++{
++    struct stat              st;
++    nxt_event_engine_t       *engine;
++    nxt_access_log_ring_t    *ring;
++    nxt_access_log_thread_t  *t;
++
++    engine = task->thread->engine;
++
++    /* An ID and not the address, which a later log can have again. */
++
++    if (nxt_fast_path(engine->access_log_id == log->id)) {
++        return engine->access_log_ring;
++    }
++
++    t = &nxt_access_log_thread;
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    ring = nxt_access_log_first(&log->rings);
++
++    for ( /* void */ ; ring != NULL; ring = ring->next) {
++        if (ring->engine == engine) {
++            goto done;
++        }
++    }
++
++    /* The thread of a ring without an engine has ended. */
++
++    ring = nxt_access_log_first(&log->rings);
++
++    for ( /* void */ ; ring != NULL; ring = ring->next) {
++        if (ring->engine == NULL) {
++            ring->engine = engine;
++            ring->work.task = &engine->task;
++            goto done;
++        }
++    }
++
++    if (nxt_slow_path(!t->started && nxt_access_log_thread_start() != NXT_OK))
++    {
++        goto done;
++    }
++
++    ring = nxt_memalign(64, sizeof(nxt_access_log_ring_t));
++    if (nxt_slow_path(ring == NULL)) {
++        goto done;
++    }
++
++    nxt_memzero(ring, sizeof(nxt_access_log_ring_t));
++
++    ring->start = nxt_malloc(log->buffer);
++    if (nxt_slow_path(ring->start == NULL)) {
++        nxt_free(ring);
++        ring = NULL;
++        goto done;
++    }
++
++    ring->size = log->buffer;
++    ring->pad = (nxt_atomic_uint_t) -1;
++    ring->engine = engine;
++    ring->log = log;
++    nxt_queue_init(&ring->waiting);
++
++    ring->work.handler = nxt_router_access_log_resume;
++    ring->work.task = &engine->task;
++    ring->work.obj = ring;
++
++    ring->next = nxt_access_log_first(&log->rings);
++    nxt_atomic_store_release(&log->rings, (nxt_atomic_uint_t) ring);
++
++    if (!log->writer) {
++        log->writer = 1;
++        log->pipe = (fstat(log->fd, &st) == 0 && S_ISFIFO(st.st_mode));
++        log->next = nxt_access_log_first(&t->logs);
++        nxt_atomic_store_release(&t->logs, (nxt_atomic_uint_t) log);
++    }
++
++done:
++
++    nxt_thread_mutex_unlock(&t->mutex);
++
++    if (nxt_fast_path(ring != NULL)) {
++        engine->access_log_id = log->id;
++        engine->access_log_ring = ring;
++    }
++
++    return ring;
++}
++
++
++u_char *
++nxt_access_log_ring_reserve(nxt_access_log_ring_t *ring, size_t size)
++{
++    size_t             offset, room, need;
++    nxt_atomic_uint_t  head, tail;
++
++    if (nxt_slow_path(size > ring->size / 2)) {
++        return NULL;
++    }
++
++    tail = nxt_atomic_load(&ring->tail);
++
++    /* The writer moves "head" some hundred times a second: a cheap load. */
++    head = nxt_atomic_load_acquire(&ring->head);
++
++    offset = tail & (ring->size - 1);
++    room = ring->size - offset;
++
++    ring->skip = 0;
++    ring->restart = 0;
++
++    if (tail == head) {
++
++        if (offset != 0) {
++            /*
++             * An empty ring starts at its beginning: so only the memory that
++             * one tick needs is touched, not the whole ring.
++             */
++            ring->skip = room;
++            ring->restart = 1;
++        }
++
++        return ring->start;
++    }
++
++    /*
++     * The positions before "base" take no memory: they are written out, or
++     * they are the unused end that a restart stepped over and that the writer
++     * has perhaps not passed yet.
++     */
++
++    if ((nxt_atomic_int_t) (ring->base - head) > 0) {
++        head = ring->base;
++
++    } else {
++        ring->base = head;
++    }
++
++    ring->head_seen = head;
++
++    need = size;
++
++    if (nxt_slow_path(size > room)) {
++        ring->skip = room;
++        need += room;
++        offset = 0;
++    }
++
++    if (nxt_slow_path(ring->size - (tail - head) < need)) {
++        return NULL;
++    }
++
++    return ring->start + offset;
++}
++
++
++void
++nxt_access_log_ring_commit(nxt_access_log_ring_t *ring, size_t size)
++{
++    nxt_atomic_uint_t  tail;
++
++    tail = nxt_atomic_load(&ring->tail);
++
++    if (nxt_slow_path(ring->skip != 0)) {
++        nxt_atomic_store(&ring->pad, tail);
++        size += ring->skip;
++
++        if (ring->restart) {
++            ring->base = tail + ring->skip;
++            ring->head_seen = ring->base;
++        }
++    }
++
++    /*
++     * A full barrier.  It publishes the record, and it orders this store
++     * before the load of "idle": either this thread sees that the writer is
++     * going to sleep, or the writer sees the record.
++     */
++    (void) nxt_atomic_fetch_add(&ring->tail, size);
++
++    if (nxt_slow_path(nxt_atomic_load(&nxt_access_log_thread.idle))) {
++        if (nxt_atomic_cmp_set(&nxt_access_log_thread.idle, 1, 0)) {
++            nxt_access_log_wake();
++        }
++
++        return;
++    }
++
++    tail += size;
++
++    if (nxt_slow_path(tail - ring->head_seen > ring->size / 4)
++        && !nxt_atomic_load(&ring->kicked))
++    {
++        nxt_atomic_store(&ring->kicked, 1);
++        nxt_access_log_wake();
++    }
++}
++
++
++nxt_int_t
++nxt_access_log_ring_wait(nxt_access_log_ring_t *ring, size_t size)
++{
++    /* A full barrier on both sides: no lost wakeup, as with "idle". */
++
++    (void) nxt_atomic_cmp_set(&ring->waiters, 0, 1);
++
++    if (nxt_access_log_ring_reserve(ring, size) == NULL) {
++        return NXT_AGAIN;
++    }
++
++    if (nxt_atomic_cmp_set(&ring->waiters, 1, 0)) {
++        return NXT_OK;
++    }
++
++    /* The writer thread has seen the flag, and the work comes. */
++
++    return NXT_AGAIN;
++}
++
++
++void
++nxt_access_log_engine_exit(nxt_event_engine_t *engine)
++{
++    nxt_access_log_ring_t    *ring;
++    nxt_access_log_thread_t  *t;
++    nxt_router_access_log_t  *log;
++
++    t = &nxt_access_log_thread;
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    for (log = nxt_access_log_first(&t->logs); log != NULL; log = log->next) {
++        ring = nxt_access_log_first(&log->rings);
++
++        for ( /* void */ ; ring != NULL; ring = ring->next) {
++            if (ring->engine == engine) {
++                ring->engine = NULL;
++            }
++        }
++    }
++
++    nxt_thread_mutex_unlock(&t->mutex);
++}
++
++
++/* The side of the router main thread. */
++
++void
++nxt_access_log_writer_reopen(nxt_router_access_log_t *log, nxt_fd_t fd)
++{
++    nxt_fd_t                 old;
++    nxt_access_log_thread_t  *t;
++
++    t = &nxt_access_log_thread;
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    old = (nxt_fd_t) (nxt_atomic_int_t) nxt_atomic_load(&log->new_fd);
++    nxt_atomic_store(&log->new_fd, (nxt_atomic_uint_t) (nxt_atomic_int_t) fd);
++
++    t->signaled = 1;
++    (void) nxt_thread_cond_signal(&t->cond);
++
++    nxt_thread_mutex_unlock(&t->mutex);
++
++    if (old != -1) {
++        nxt_fd_close(old);
++    }
++}
++
++
++void
++nxt_access_log_writer_close(nxt_router_access_log_t *log)
++{
++    nxt_access_log_thread_t  *t;
++
++    t = &nxt_access_log_thread;
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    log->closing = nxt_access_log_msec() + NXT_ACCESS_LOG_STOP;
++
++    t->signaled = 1;
++    (void) nxt_thread_cond_signal(&t->cond);
++
++    nxt_thread_mutex_unlock(&t->mutex);
++}
++
++
++void
++nxt_access_log_writer_stop(nxt_task_t *task)
++{
++    nxt_msec_t               deadline;
++    nxt_uint_t               left;
++    nxt_access_log_thread_t  *t;
++    nxt_router_access_log_t  *log;
++
++    t = &nxt_access_log_thread;
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    if (!t->started) {
++        nxt_thread_mutex_unlock(&t->mutex);
++        return;
++    }
++
++    t->stop = 1;
++    t->signaled = 1;
++    (void) nxt_thread_cond_signal(&t->cond);
++
++    deadline = nxt_access_log_msec() + NXT_ACCESS_LOG_STOP + 500;
++
++    while (!t->done && (nxt_msec_int_t) (deadline - nxt_access_log_msec()) > 0)
++    {
++        nxt_access_log_timedwait(&t->done_cond, 100);
++    }
++
++    if (t->done) {
++        for (log = nxt_access_log_first(&t->logs);
++             log != NULL;
++             log = log->next)
++        {
++            left = nxt_access_log_left(log);
++
++            if (left != 0) {
++                nxt_alert(task, "access log \"%V\": %ui record(s) were not "
++                          "written before the exit", &log->path, left);
++            }
++        }
++
++    } else {
++        nxt_alert(task, "the access log did not finish a write before the "
++                  "exit; its last records are lost");
++    }
++
++    nxt_thread_mutex_unlock(&t->mutex);
++}
++
++
++static void
++nxt_access_log_wake(void)
++{
++    nxt_access_log_thread_t  *t;
++
++    t = &nxt_access_log_thread;
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    t->signaled = 1;
++    (void) nxt_thread_cond_signal(&t->cond);
++
++    nxt_thread_mutex_unlock(&t->mutex);
++}
++
++
++/* The writer thread. */
++
++/* The caller holds the mutex. */
++
++static nxt_int_t
++nxt_access_log_thread_start(void)
++{
++    nxt_thread_link_t    *link;
++    nxt_thread_handle_t  handle;
++
++    link = nxt_zalloc(sizeof(nxt_thread_link_t));
++    if (nxt_slow_path(link == NULL)) {
++        return NXT_ERROR;
++    }
++
++    link->start = nxt_access_log_thread_main;
++
++    if (nxt_slow_path(nxt_thread_create(&handle, link) != NXT_OK)) {
++        return NXT_ERROR;
++    }
++
++    /* nxt_access_log_writer_stop() waits for "done", not for the thread. */
++    (void) pthread_detach(handle);
++
++    nxt_access_log_thread.started = 1;
++
++    return NXT_OK;
++}
++
++
++static void
++nxt_access_log_thread_main(void *data)
++{
++    nxt_msec_t               deadline;
++    nxt_bool_t               stop, pending;
++    struct pollfd            pfd;
++    nxt_access_log_result_t  ret, result;
++    nxt_access_log_thread_t  *t;
++    nxt_router_access_log_t  *log, *next, *prev;
++
++    t = &nxt_access_log_thread;
++    deadline = 0;
++
++    for ( ;; ) {
++        result = NXT_ACCESS_LOG_EMPTY;
++        pfd.fd = -1;
++
++        for (log = nxt_access_log_first(&t->logs); log != NULL; log = next) {
++            next = log->next;
++
++            ret = nxt_access_log_drain(log);
++
++            if (ret == NXT_ACCESS_LOG_BLOCKED) {
++                pfd.fd = log->fd;
++            }
++
++            result = nxt_max(result, ret);
++
++            nxt_thread_mutex_lock(&t->mutex);
++
++            /* No engine has a closing log: its last reference is gone. */
++
++            if (log->closing != 0
++                && (nxt_access_log_is_empty(log)
++                    || (nxt_msec_int_t) (log->closing - nxt_access_log_msec())
++                       <= 0))
++            {
++                prev = nxt_access_log_first(&t->logs);
++
++                if (prev == log) {
++                    nxt_atomic_store_release(&t->logs,
++                                             (nxt_atomic_uint_t) log->next);
++
++                } else {
++                    while (prev->next != log) {
++                        prev = prev->next;
++                    }
++
++                    prev->next = log->next;
++                }
++
++            } else {
++                log = NULL;
++            }
++
++            nxt_thread_mutex_unlock(&t->mutex);
++
++            if (log != NULL) {
++                nxt_access_log_free(log);
++            }
++        }
++
++        nxt_thread_mutex_lock(&t->mutex);
++
++        stop = t->stop;
++
++        if (stop) {
++
++            if (deadline == 0) {
++                /*
++                 * One more pass writes the records of all requests that were
++                 * complete before the stop.  Not "until the rings are empty":
++                 * other engines still work.
++                 */
++                deadline = nxt_access_log_msec() + NXT_ACCESS_LOG_STOP;
++                t->signaled = 0;
++                nxt_thread_mutex_unlock(&t->mutex);
++                continue;
++            }
++
++            if (result <= NXT_ACCESS_LOG_WRITTEN
++                || (nxt_msec_int_t) (deadline - nxt_access_log_msec()) <= 0)
++            {
++                t->done = 1;
++                (void) nxt_thread_cond_signal(&t->done_cond);
++                nxt_thread_mutex_unlock(&t->mutex);
++                return;
++            }
++        }
++
++        switch (result) {
++
++        case NXT_ACCESS_LOG_EMPTY:
++
++            if (t->signaled) {
++                break;
++            }
++
++            (void) nxt_atomic_cmp_set(&t->idle, 0, 1);
++
++            /* After the full barrier: a record that saw idle == 0. */
++
++            pending = 0;
++
++            for (log = nxt_access_log_first(&t->logs);
++                 log != NULL && !pending;
++                 log = log->next)
++            {
++                pending = !nxt_access_log_is_empty(log);
++            }
++
++            while (!pending && !t->signaled) {
++                (void) nxt_thread_cond_wait(&t->cond, &t->mutex,
++                                            NXT_INFINITE_NSEC);
++            }
++
++            (void) nxt_atomic_cmp_set(&t->idle, 1, 0);
++            break;
++
++        case NXT_ACCESS_LOG_WRITTEN:
++
++            if (!t->signaled) {
++                nxt_access_log_timedwait(&t->cond, NXT_ACCESS_LOG_TICK);
++            }
++
++            break;
++
++        case NXT_ACCESS_LOG_BLOCKED:
++
++            /* A full pipe: wait for its reader, but look at "stop" too. */
++
++            t->signaled = 0;
++            nxt_thread_mutex_unlock(&t->mutex);
++
++            pfd.events = POLLOUT;
++            (void) poll(&pfd, 1, NXT_ACCESS_LOG_TICK);
++
++            continue;
++
++        case NXT_ACCESS_LOG_FAILED:
++
++            /* Only a stop, a reopen or a close is worth a retry before. */
++
++            t->signaled = 0;
++            nxt_access_log_timedwait(&t->cond, stop ? NXT_ACCESS_LOG_TICK
++                                                    : NXT_ACCESS_LOG_RETRY);
++            break;
++        }
++
++        t->signaled = 0;
++
++        nxt_thread_mutex_unlock(&t->mutex);
++    }
++}
++
++
++static nxt_access_log_result_t
++nxt_access_log_drain(nxt_router_access_log_t *log)
++{
++    nxt_access_log_ring_t    *ring;
++    nxt_access_log_result_t  ret, result;
++
++    if (nxt_slow_path((nxt_atomic_int_t) nxt_atomic_load(&log->new_fd) != -1)) {
++        nxt_access_log_reopen(log);
++    }
++
++    result = NXT_ACCESS_LOG_EMPTY;
++
++    /* The file ends inside a record of this ring: it goes first. */
++
++    ring = log->partial;
++
++    if (nxt_slow_path(ring != NULL)) {
++        ret = nxt_access_log_ring_drain(log, ring);
++
++        if (ret >= NXT_ACCESS_LOG_BLOCKED) {
++            return ret;
++        }
++    }
++
++    ring = nxt_access_log_first(&log->rings);
++
++    for ( /* void */ ; ring != NULL; ring = ring->next) {
++        ret = nxt_access_log_ring_drain(log, ring);
++
++        result = nxt_max(result, ret);
++
++        if (ret >= NXT_ACCESS_LOG_BLOCKED) {
++            break;
++        }
++    }
++
++    return result;
++}
++
++
++/*
++ * The bytes from "head" that are contiguous.  Moves over the unused end of
++ * the ring.
++ */
++
++static size_t
++nxt_access_log_ring_chunk(nxt_access_log_ring_t *ring, u_char **start,
++    nxt_atomic_uint_t *head_p)
++{
++    size_t             size;
++    nxt_atomic_uint_t  head, tail, pad;
++
++    head = *head_p;
++    tail = nxt_atomic_load_acquire(&ring->tail);
++
++    if (head == tail) {
++        return 0;
++    }
++
++    pad = nxt_atomic_load(&ring->pad);
++
++    if (pad == head) {
++        head = (head | (ring->size - 1)) + 1;
++        *head_p = head;
++        pad = tail;
++    }
++
++    size = nxt_min(tail - head, ring->size - (head & (ring->size - 1)));
++
++    if (pad - head < size) {
++        size = pad - head;
++    }
++
++    *start = ring->start + (head & (ring->size - 1));
++
++    return size;
++}
++
++
++static nxt_access_log_result_t
++nxt_access_log_ring_drain(nxt_router_access_log_t *log,
++    nxt_access_log_ring_t *ring)
++{
++    size_t             size, limit;
++    u_char             *start, *end;
++    ssize_t            n;
++    nxt_err_t          err;
++    nxt_msec_t         now;
++    nxt_atomic_uint_t  head, stop;
++
++    head = nxt_atomic_load(&ring->head);
++    stop = nxt_atomic_load_acquire(&ring->tail);
++
++    if (head == stop) {
++        nxt_access_log_mark(log, ring);
++
++        return NXT_ACCESS_LOG_EMPTY;
++    }
++
++    /* Not beyond the "tail" of now, so that each ring has its turn. */
++
++    while ((nxt_atomic_int_t) (stop - head) > 0) {
++
++        size = nxt_access_log_ring_chunk(ring, &start, &head);
++        if (size == 0) {
++            break;
++        }
++
++        limit = log->pipe ? PIPE_BUF : NXT_ACCESS_LOG_WRITE_MAX;
++
++        if (size > limit) {
++            /*
++             * End the write at the end of a line.  Another log object can
++             * write the same file for a moment after a change of the
++             * configuration, and another process can write to the same pipe:
++             * their bytes come between two writes, never into one.  For a
++             * pipe this is true for at most PIPE_BUF bytes.
++             */
++            end = start + limit;
++
++            while (end != start && end[-1] != '\n') {
++                end--;
++            }
++
++            if (end == start) {
++                end = memchr(start + limit, '\n', size - limit);
++                end = (end != NULL) ? end + 1 : start + size;
++            }
++
++            size = end - start;
++        }
++
++        n = write(log->fd, start, size);
++
++        if (nxt_fast_path(n > 0)) {
++            head += n;
++
++            log->partial = (start[n - 1] == '\n') ? NULL : ring;
++
++            nxt_access_log_ring_consume(ring, head);
++
++            continue;
++        }
++
++        err = (n == 0) ? NXT_ENOSPC : nxt_errno;
++
++        if (err == NXT_EINTR) {
++            continue;
++        }
++
++        if (err == NXT_EAGAIN) {
++            return NXT_ACCESS_LOG_BLOCKED;
++        }
++
++        now = nxt_access_log_msec();
++
++        if (log->warned == 0 || now - log->warned >= 1000) {
++            log->warned = now;
++            nxt_main_log_error(NXT_LOG_WARN, "access log \"%V\": write failed "
++                               "%E; the records stay in the buffer",
++                               &log->path, err);
++        }
++
++        return NXT_ACCESS_LOG_FAILED;
++    }
++
++    nxt_atomic_store(&ring->kicked, 0);
++
++    if (head == nxt_atomic_load(&ring->tail)) {
++        nxt_access_log_mark(log, ring);
++    }
++
++    return NXT_ACCESS_LOG_WRITTEN;
++}
++
++
++/*
++ * The marker of lost records when no record follows them.  If one follows,
++ * the engine puts the marker before it.
++ */
++
++static void
++nxt_access_log_mark(nxt_router_access_log_t *log, nxt_access_log_ring_t *ring)
++{
++    u_char             *p;
++    ssize_t            n;
++    nxt_thread_t       *thr;
++    nxt_atomic_uint_t  lost;
++    u_char             buf[NXT_ACCESS_LOG_MARKER_LEN];
++
++    if (nxt_fast_path(nxt_atomic_load(&ring->pending) == 0)
++        || log->partial != NULL)
++    {
++        return;
++    }
++
++    lost = nxt_atomic_xchg(&ring->pending, 0);
++
++    if (lost == 0) {
++        return;
++    }
++
++    thr = nxt_thread();
++    nxt_thread_time_update(thr);
++
++    p = nxt_access_log_marker(thr, ring->semconv, buf, lost);
++
++    n = write(log->fd, buf, p - buf);
++
++    if (nxt_slow_path(n != p - buf)) {
++        /* Later; a part of the marker is ended as a line. */
++        (void) nxt_atomic_fetch_add(&ring->pending, lost);
++
++        if (n > 0) {
++            (void) (write(log->fd, "\n", 1) + 1);
++        }
++    }
++}
++
++
++static void
++nxt_access_log_ring_consume(nxt_access_log_ring_t *ring, nxt_atomic_uint_t head)
++{
++    nxt_atomic_store_release(&ring->head, head);
++
++    if (!ring->log->wait) {
++        return;
++    }
++
++    /*
++     * The compare-and-set is a full barrier after the store of "head".  The
++     * engine cannot end while requests wait: their connections hold it.
++     */
++
++    if (nxt_atomic_cmp_set(&ring->waiters, 1, 0)) {
++        ring->work.next = NULL;
++        nxt_event_engine_post(ring->engine, &ring->work);
++    }
++}
++
++
++/*
++ * The new file starts with a whole record.  When the old one ends inside a
++ * record, its rest goes to the old file; if that fails, the record is lost.
++ */
++
++static void
++nxt_access_log_reopen(nxt_router_access_log_t *log)
++{
++    size_t                   size;
++    u_char                   *start, *end;
++    ssize_t                  n;
++    nxt_fd_t                 fd;
++    struct stat              st;
++    nxt_atomic_uint_t        head;
++    nxt_access_log_ring_t    *ring;
++    nxt_access_log_thread_t  *t;
++
++    t = &nxt_access_log_thread;
++
++    ring = log->partial;
++
++    if (ring != NULL) {
++        head = nxt_atomic_load(&ring->head);
++        size = nxt_access_log_ring_chunk(ring, &start, &head);
++
++        end = (size != 0) ? memchr(start, '\n', size) : NULL;
++
++        if (end != NULL) {
++            size = end + 1 - start;
++            n = write(log->fd, start, size);
++
++            if (n != (ssize_t) size) {
++                (void) (write(log->fd, "\n", 1) + 1);
++
++                nxt_router_access_log_count_lost(log);
++            }
++
++            nxt_access_log_ring_consume(ring, head + size);
++        }
++
++        log->partial = NULL;
++    }
++
++    nxt_thread_mutex_lock(&t->mutex);
++
++    fd = (nxt_fd_t) (nxt_atomic_int_t) nxt_atomic_load(&log->new_fd);
++    nxt_atomic_store(&log->new_fd, (nxt_atomic_uint_t) -1);
++
++    nxt_thread_mutex_unlock(&t->mutex);
++
++    /* The number of the descriptor stays: the main thread reads it. */
++
++    if (nxt_slow_path(dup2(fd, log->fd) == -1)) {
++        nxt_main_log_alert("access log \"%V\": dup2(%FD, %FD) failed %E",
++                           &log->path, fd, log->fd, nxt_errno);
++    }
++
++    nxt_fd_close(fd);
++
++    log->pipe = (fstat(log->fd, &st) == 0 && S_ISFIFO(st.st_mode));
++}
++
++
++static void
++nxt_access_log_free(nxt_router_access_log_t *log)
++{
++    nxt_uint_t             left;
++    nxt_access_log_ring_t  *ring, *next;
++
++    left = nxt_access_log_left(log);
++
++    if (left != 0) {
++        nxt_main_log_alert("access log \"%V\": %ui record(s) were not written "
++                           "before the log was closed", &log->path, left);
++    }
++
++    for (ring = nxt_access_log_first(&log->rings); ring != NULL; ring = next) {
++        next = ring->next;
++
++        nxt_free(ring->start);
++        nxt_free(ring);
++    }
++
++    if ((nxt_atomic_int_t) nxt_atomic_load(&log->new_fd) != -1) {
++        nxt_fd_close((nxt_fd_t) (nxt_atomic_int_t)
++                     nxt_atomic_load(&log->new_fd));
++    }
++
++    nxt_router_access_log_destroy(log);
++}
++
++
++static nxt_bool_t
++nxt_access_log_is_empty(nxt_router_access_log_t *log)
++{
++    nxt_access_log_ring_t  *ring;
++
++    ring = nxt_access_log_first(&log->rings);
++
++    for ( /* void */ ; ring != NULL; ring = ring->next) {
++        if (nxt_atomic_load_acquire(&ring->tail)
++            != nxt_atomic_load(&ring->head))
++        {
++            return 0;
++        }
++    }
++
++    return 1;
++}
++
++
++/* The records in memory, a slow count for the end of a log. */
++
++static nxt_uint_t
++nxt_access_log_left(nxt_router_access_log_t *log)
++{
++    size_t                 size;
++    u_char                 *p, *end;
++    nxt_uint_t             left;
++    nxt_atomic_uint_t      head;
++    nxt_access_log_ring_t  *ring;
++
++    left = 0;
++
++    ring = nxt_access_log_first(&log->rings);
++
++    for ( /* void */ ; ring != NULL; ring = ring->next) {
++        head = nxt_atomic_load(&ring->head);
++
++        for ( ;; ) {
++            size = nxt_access_log_ring_chunk(ring, &p, &head);
++            if (size == 0) {
++                break;
++            }
++
++            end = p + size;
++            head += size;
++
++            while ((p = memchr(p, '\n', end - p)) != NULL) {
++                left++;
++
++                if (++p == end) {
++                    break;
++                }
++            }
++        }
++
++        left += nxt_atomic_load(&ring->nwaiting);
++    }
++
++    return left;
++}
++
++
++/*
++ * nxt_thread_cond_wait() is not used for a short time: it takes the time of
++ * now from the realtime cache, which can be up to one second old, so a wait
++ * of 10 ms would return at once.  The caller holds the mutex.
++ */
++
++static void
++nxt_access_log_timedwait(nxt_thread_cond_t *cond, nxt_msec_t ms)
++{
++    nxt_nsec_t       ns;
++    nxt_realtime_t   now;
++    struct timespec  ts;
++
++    nxt_realtime(&now);
++
++    ns = now.nsec + (nxt_nsec_t) ms * 1000000;
++    ts.tv_sec = now.sec + ns / 1000000000;
++    ts.tv_nsec = ns % 1000000000;
++
++    (void) pthread_cond_timedwait(cond, &nxt_access_log_thread.mutex, &ts);
++}
++
++
++nxt_msec_t
++nxt_access_log_msec(void)
++{
++    nxt_monotonic_time_t  now;
++
++    nxt_memzero(&now, sizeof(nxt_monotonic_time_t));
++    nxt_monotonic_time(&now);
++
++    /* Zero means "not set" in this file. */
++    return (nxt_msec_t) (now.monotonic / 1000000) | 1;
++}
+diff --git a/src/nxt_conf_validation.c b/src/nxt_conf_validation.c
+index 4e6c10b..7bdcad9 100644
+--- a/src/nxt_conf_validation.c
++++ b/src/nxt_conf_validation.c
+@@ -255,6 +255,10 @@ static nxt_int_t nxt_conf_vldt_server_weight(nxt_conf_validation_t *vldt,
+     nxt_conf_value_t *value, void *data);
+ static nxt_int_t nxt_conf_vldt_access_log(nxt_conf_validation_t *vldt,
+     nxt_conf_value_t *value, void *data);
++static nxt_int_t nxt_conf_vldt_access_log_buffer(nxt_conf_validation_t *vldt,
++    nxt_conf_value_t *value, void *data);
++static nxt_int_t nxt_conf_vldt_access_log_overflow(nxt_conf_validation_t *vldt,
++    nxt_conf_value_t *value, void *data);
+ static nxt_int_t nxt_conf_vldt_access_log_format(nxt_conf_validation_t *vldt,
+     nxt_conf_value_t *value, void *data);
+ static nxt_int_t nxt_conf_vldt_access_log_format_field(
+@@ -897,6 +901,10 @@ static nxt_conf_vldt_object_t  nxt_conf_vldt_action_common_members[] = {
+         .validator  = nxt_conf_vldt_object_iterator,
+         .u.object   = nxt_conf_vldt_response_header,
+     },
++    {
++        .name       = nxt_string("access_log"),
++        .type       = NXT_CONF_VLDT_BOOLEAN,
++    },
+ 
+     NXT_CONF_VLDT_END
+ };
+@@ -1691,6 +1699,16 @@ static nxt_conf_vldt_object_t  nxt_conf_vldt_access_log_members[] = {
+         .type       = NXT_CONF_VLDT_STRING,
+         .validator  = nxt_conf_vldt_if,
+     },
++    {
++        .name       = nxt_string("buffer"),
++        .type       = NXT_CONF_VLDT_INTEGER,
++        .validator  = nxt_conf_vldt_access_log_buffer,
++    },
++    {
++        .name       = nxt_string("overflow"),
++        .type       = NXT_CONF_VLDT_STRING,
++        .validator  = nxt_conf_vldt_access_log_overflow,
++    },
+ 
+     NXT_CONF_VLDT_END
+ };
+@@ -5529,6 +5547,41 @@ nxt_conf_vldt_access_log(nxt_conf_validation_t *vldt, nxt_conf_value_t *value,
+ }
+ 
+ 
++static nxt_int_t
++nxt_conf_vldt_access_log_buffer(nxt_conf_validation_t *vldt,
++    nxt_conf_value_t *value, void *data)
++{
++    double  size;
++
++    size = nxt_conf_get_number(value);
++
++    if (size != 0 && (size < 64 * 1024 || size > 64 * 1024 * 1024)) {
++        return nxt_conf_vldt_error(vldt, "The \"buffer\" of the access log "
++                                   "must be 0 or a number between 65536 and "
++                                   "67108864.");
++    }
++
++    return NXT_OK;
++}
++
++
++static nxt_int_t
++nxt_conf_vldt_access_log_overflow(nxt_conf_validation_t *vldt,
++    nxt_conf_value_t *value, void *data)
++{
++    nxt_str_t  str;
++
++    nxt_conf_get_string(value, &str);
++
++    if (nxt_str_eq(&str, "drop", 4) || nxt_str_eq(&str, "wait", 4)) {
++        return NXT_OK;
++    }
++
++    return nxt_conf_vldt_error(vldt, "The \"overflow\" of the access log must "
++                               "be \"drop\" or \"wait\".");
++}
++
++
+ static nxt_int_t
+ nxt_conf_vldt_access_log_format(nxt_conf_validation_t *vldt,
+     nxt_conf_value_t *value, void *data)
+diff --git a/src/nxt_event_engine.h b/src/nxt_event_engine.h
+index eb5f00c..2bb30f1 100644
+--- a/src/nxt_event_engine.h
++++ b/src/nxt_event_engine.h
+@@ -546,6 +546,10 @@ struct nxt_event_engine_s {
+     nxt_regex_match_t          *regex_match;
+ #endif
+ 
++    /* The buffer of the access log used last, and the ID of the log. */
++    nxt_access_log_ring_t      *access_log_ring;
++    uint64_t                   access_log_id;
++
+     nxt_queue_t                joints;
+     nxt_queue_t                listen_connections;
+     nxt_queue_t                idle_connections;
+diff --git a/src/nxt_http.h b/src/nxt_http.h
+index fd0248a..46387f7 100644
+--- a/src/nxt_http.h
++++ b/src/nxt_http.h
+@@ -307,6 +307,10 @@ struct nxt_http_request_s {
+     nxt_http_protocol_t             protocol:8;   /* 2 bits */
+     uint8_t                         tls;          /* 1 bit  */
+     uint8_t                         logged;       /* 1 bit  */
++    /* A route action has switched the access log off. */
++    uint8_t                         log_off;      /* 1 bit  */
++    /* The record waits for space in the log buffer; the log has r. */
++    uint8_t                         log_waits;    /* 1 bit  */
+     uint8_t                         header_sent;  /* 1 bit  */
+     uint8_t                         inconsistent; /* 1 bit  */
+     uint8_t                         ws_paused;    /* 1 bit  */
+@@ -384,6 +388,7 @@ typedef struct nxt_http_route_addr_rule_s  nxt_http_route_addr_rule_t;
+ typedef struct {
+     nxt_conf_value_t                *rewrite;
+     nxt_conf_value_t                *set_headers;
++    nxt_conf_value_t                *access_log;
+     nxt_conf_value_t                *pass;
+     nxt_conf_value_t                *ret;
+     nxt_conf_value_t                *location;
+@@ -398,6 +403,13 @@ typedef struct {
+ } nxt_http_action_conf_t;
+ 
+ 
++typedef enum {
++    NXT_HTTP_ACTION_LOG_UNSET = 0,
++    NXT_HTTP_ACTION_LOG_OFF,
++    NXT_HTTP_ACTION_LOG_ON,
++} nxt_http_action_log_t;
++
++
+ struct nxt_http_action_s {
+     nxt_http_action_t               *(*handler)(nxt_task_t *task,
+                                         nxt_http_request_t *r,
+@@ -418,6 +430,9 @@ struct nxt_http_action_s {
+     /* Key names in "response_headers", set by nxt_http_set_headers_init(). */
+     uint8_t                         set_headers_validators;  /* 1 bit */
+     uint8_t                         set_headers_encoding;    /* 1 bit */
++
++    /* "access_log" of the action; not set, the choice before it stays. */
++    nxt_http_action_log_t           access_log:8;            /* 2 bits */
+ };
+ 
+ 
+@@ -659,4 +674,18 @@ int nxt_http_cond_value(nxt_task_t *task, nxt_http_request_t *r,
+ 
+ extern const nxt_conn_state_t  nxt_h1p_idle_close_state;
+ 
++#define NXT_HTTP_TIME_LOCAL_LEN  nxt_length("31/Dec/1986:19:40:00 +0300")
++
++u_char *nxt_http_time_local(nxt_thread_t *thr, u_char *p);
++
++
++nxt_inline void
++nxt_http_action_access_log(nxt_http_request_t *r, nxt_http_action_t *action)
++{
++    if (action->access_log != NXT_HTTP_ACTION_LOG_UNSET) {
++        r->log_off = (action->access_log == NXT_HTTP_ACTION_LOG_OFF);
++    }
++}
++
++
+ #endif  /* _NXT_HTTP_H_INCLUDED_ */
+diff --git a/src/nxt_http_request.c b/src/nxt_http_request.c
+index 6c469d9..3734a9f 100644
+--- a/src/nxt_http_request.c
++++ b/src/nxt_http_request.c
+@@ -1275,10 +1275,17 @@ nxt_http_request_close_handler(nxt_task_t *task, void *obj, void *data)
+     conf = r->conf;
+     rtcf = conf->socket_conf->router_conf;
+ 
++    if (nxt_slow_path(r->log_waits)) {
++        /* The log closes the request when the record has its place. */
++        return;
++    }
++
+     if (!r->logged) {
+         r->logged = 1;
+ 
+-        if (rtcf->access_log != NULL) {
++        /* A route that is switched off costs these two tests. */
++
++        if (rtcf->access_log != NULL && !r->log_off) {
+             access_log = rtcf->access_log;
+ 
+             /* -1 means that the condition could not be rendered: no record. */
+diff --git a/src/nxt_http_route.c b/src/nxt_http_route.c
+index 9b82522..f6d3e39 100644
+--- a/src/nxt_http_route.c
++++ b/src/nxt_http_route.c
+@@ -634,6 +634,11 @@ static nxt_conf_map_t  nxt_http_route_action_conf[] = {
+         NXT_CONF_MAP_PTR,
+         offsetof(nxt_http_action_conf_t, set_headers)
+     },
++    {
++        nxt_string("access_log"),
++        NXT_CONF_MAP_PTR,
++        offsetof(nxt_http_action_conf_t, access_log)
++    },
+     {
+         nxt_string("pass"),
+         NXT_CONF_MAP_PTR,
+@@ -729,6 +734,12 @@ nxt_http_action_init(nxt_task_t *task, nxt_router_temp_conf_t *tmcf,
+         }
+     }
+ 
++    if (acf.access_log != NULL) {
++        action->access_log = nxt_conf_get_boolean(acf.access_log)
++                             ? NXT_HTTP_ACTION_LOG_ON
++                             : NXT_HTTP_ACTION_LOG_OFF;
++    }
++
+     if (acf.ret != NULL) {
+         return nxt_http_return_init(rtcf, action, &acf);
+     }
+@@ -1691,6 +1702,7 @@ nxt_http_route_handler(nxt_task_t *task, nxt_http_request_t *r,
+ 
+             if (action != NXT_HTTP_ACTION_ERROR) {
+                 r->action = action;
++                nxt_http_action_access_log(r, action);
+             }
+ 
+             return action;
+diff --git a/src/nxt_http_static.c b/src/nxt_http_static.c
+index fb0cb23..824bc80 100644
+--- a/src/nxt_http_static.c
++++ b/src/nxt_http_static.c
+@@ -437,6 +437,7 @@ nxt_http_static(nxt_task_t *task, nxt_http_request_t *r,
+         }
+ 
+         r->action = action->fallback;
++        nxt_http_action_access_log(r, r->action);
+         return action->fallback;
+     }
+ 
+diff --git a/src/nxt_http_variables.c b/src/nxt_http_variables.c
+index 61f1909..72ad28b 100644
+--- a/src/nxt_http_variables.c
++++ b/src/nxt_http_variables.c
+@@ -408,31 +408,35 @@ nxt_http_var_time_local(nxt_task_t *task, nxt_str_t *str, void *ctx, void *data)
+ {
+     nxt_http_request_t  *r;
+ 
+-    static nxt_time_string_t  date_cache = {
+-        (nxt_atomic_uint_t) -1,
+-        nxt_http_log_date,
+-        "%02d/%s/%4d:%02d:%02d:%02d %c%02d%02d",
+-        nxt_length("31/Dec/1986:19:40:00 +0300"),
+-        NXT_THREAD_TIME_LOCAL,
+-        NXT_THREAD_TIME_SEC,
+-    };
+-
+     r = ctx;
+ 
+-    str->length = date_cache.size;
+-
+-    str->start = nxt_mp_nget(r->mem_pool, str->length);
++    str->start = nxt_mp_nget(r->mem_pool, NXT_HTTP_TIME_LOCAL_LEN);
+     if (nxt_slow_path(str->start == NULL)) {
+         return NXT_ERROR;
+     }
+ 
+-    str->length = nxt_thread_time_string(task->thread, &date_cache, str->start)
+-                  - str->start;
++    str->length = nxt_http_time_local(task->thread, str->start) - str->start;
+ 
+     return NXT_OK;
+ }
+ 
+ 
++u_char *
++nxt_http_time_local(nxt_thread_t *thr, u_char *p)
++{
++    static nxt_time_string_t  date_cache = {
++        (nxt_atomic_uint_t) -1,
++        nxt_http_log_date,
++        "%02d/%s/%4d:%02d:%02d:%02d %c%02d%02d",
++        NXT_HTTP_TIME_LOCAL_LEN,
++        NXT_THREAD_TIME_LOCAL,
++        NXT_THREAD_TIME_SEC,
++    };
++
++    return nxt_thread_time_string(thr, &date_cache, p);
++}
++
++
+ static u_char *
+ nxt_http_log_date(u_char *buf, nxt_realtime_t *now, struct tm *tm,
+     size_t size, const char *format)
+diff --git a/src/nxt_main.h b/src/nxt_main.h
+index 0a85dc4..ec94ea7 100644
+--- a/src/nxt_main.h
++++ b/src/nxt_main.h
+@@ -24,6 +24,7 @@ typedef struct nxt_runtime_s         nxt_runtime_t;
+ 
+ typedef struct nxt_thread_s          nxt_thread_t;
+ typedef struct nxt_event_engine_s    nxt_event_engine_t;
++typedef struct nxt_access_log_ring_s  nxt_access_log_ring_t;
+ typedef struct nxt_log_s             nxt_log_t;
+ typedef struct nxt_thread_pool_s     nxt_thread_pool_t;
+ 
+diff --git a/src/nxt_router.c b/src/nxt_router.c
+index 421c4de..9aba455 100644
+--- a/src/nxt_router.c
++++ b/src/nxt_router.c
+@@ -15,6 +15,7 @@
+ #include <nxt_script.h>
+ #endif
+ #include <nxt_http.h>
++#include <nxt_access_log.h>
+ #include <nxt_port_memory_int.h>
+ #include <nxt_unit_request.h>
+ #include <nxt_unit_response.h>
+@@ -6637,6 +6638,8 @@ nxt_router_worker_thread_exit(nxt_task_t *task)
+      */
+     nxt_http_static_buf_freelist_drain();
+ 
++    nxt_access_log_engine_exit(task->thread->engine);
++
+     nxt_thread_exit(task->thread);
+ }
+ 
+diff --git a/src/nxt_router.h b/src/nxt_router.h
+index f894aa2..644967a 100644
+--- a/src/nxt_router.h
++++ b/src/nxt_router.h
+@@ -23,7 +23,7 @@ typedef struct nxt_http_forward_s              nxt_http_forward_t;
+ typedef struct nxt_upstream_s                  nxt_upstream_t;
+ typedef struct nxt_upstreams_s                 nxt_upstreams_t;
+ typedef struct nxt_router_access_log_s         nxt_router_access_log_t;
+-typedef struct nxt_router_access_log_format_s  nxt_router_access_log_format_t;
++typedef struct nxt_access_log_plan_s          nxt_router_access_log_format_t;
+ typedef struct nxt_http_comp_conf_s            nxt_http_comp_conf_t;
+ typedef struct nxt_http_comp_ctx_s             nxt_http_comp_ctx_t;
+ 
+@@ -566,6 +566,25 @@ struct nxt_router_access_log_s {
+     /* The link in the router's live logs and the count; under its lock. */
+     nxt_queue_link_t       link;
+     uint32_t               count;
++
++    /*
++     * Buffered writing, see nxt_access_log_writer.c.  "buffer" is the size of
++     * the ring of each engine; with 0 a request writes its record itself,
++     * under the mutex above.  "id" is never used again, an address can be.
++     */
++    uint64_t               id;
++    size_t                 buffer;
++    uint8_t                wait;    /* 1 bit; a full ring: wait, not drop */
++    uint8_t                writer;  /* 1 bit; the writer thread has it */
++    nxt_atomic_t           rings;
++    nxt_atomic_t           new_fd;
++    nxt_msec_t             closing;
++    nxt_router_access_log_t  *next;
++
++    /* Only the writer thread uses these. */
++    uint8_t                pipe;    /* 1 bit */
++    nxt_msec_t             warned;
++    nxt_access_log_ring_t  *partial;
+ };
+ 
+ 
+@@ -585,12 +604,15 @@ void nxt_router_conf_release(nxt_task_t *task, nxt_socket_conf_joint_t *joint);
+ nxt_int_t nxt_router_access_log_create(nxt_task_t *task,
+     nxt_router_conf_t *rtcf, nxt_conf_value_t *value);
+ nxt_router_access_log_t *nxt_router_access_log_get(nxt_task_t *task,
+-    nxt_router_t *router, nxt_str_t *path);
++    nxt_router_t *router, nxt_str_t *path, size_t buffer, nxt_bool_t wait);
+ void nxt_router_access_log_open(nxt_task_t *task, nxt_router_temp_conf_t *tmcf);
+ void nxt_router_access_log_use(nxt_thread_spinlock_t *lock,
+     nxt_router_access_log_t *access_log);
+ void nxt_router_access_log_release(nxt_task_t *task,
+     nxt_thread_spinlock_t *lock, nxt_router_access_log_t *access_log);
++void nxt_router_access_log_count_lost(nxt_router_access_log_t *access_log);
++void nxt_router_access_log_destroy(nxt_router_access_log_t *access_log);
++void nxt_router_access_log_resume(nxt_task_t *task, void *obj, void *data);
+ /* Not static so the descriptor-ownership test can drive it directly. */
+ void nxt_router_new_port_handler(nxt_task_t *task, nxt_port_recv_msg_t *msg);
+ 
+diff --git a/src/nxt_router_access_log.c b/src/nxt_router_access_log.c
+index e9b6fbf..4b26ea6 100644
+--- a/src/nxt_router_access_log.c
++++ b/src/nxt_router_access_log.c
+@@ -9,31 +9,28 @@
+ #include <nxt_conf.h>
+ #include <nxt_http.h>
+ #include <nxt_checked.h>
++#include <nxt_access_log.h>
+ 
+ 
+ typedef struct {
+     nxt_str_t                       path;
+     nxt_conf_value_t                *format;
+     nxt_conf_value_t                *expr;
++    size_t                          buffer;
++    nxt_str_t                       overflow;
+ } nxt_router_access_log_conf_t;
+ 
+ 
+-typedef struct {
+-    nxt_str_t                       text;
+-} nxt_router_access_log_ctx_t;
+-
++/* A record of a request that waits for space in the buffer of the log. */
+ 
+ typedef struct {
+-    nxt_str_t                       name;
+-    nxt_tstr_t                      *tstr;
+-} nxt_router_access_log_member_t;
++    nxt_queue_link_t                link;
++    nxt_http_request_t              *request;
++    nxt_str_t                       text;
++} nxt_router_access_log_wait_t;
+ 
+ 
+-struct nxt_router_access_log_format_s {
+-    nxt_tstr_t                      *tstr;
+-    nxt_uint_t                      nmembers;
+-    nxt_router_access_log_member_t  *member;
+-};
++#define NXT_ACCESS_LOG_BUFFER  (1024 * 1024)
+ 
+ 
+ /*
+@@ -60,17 +57,18 @@ static nxt_int_t nxt_router_access_log_repair(
+     nxt_router_access_log_t *access_log);
+ static nxt_int_t nxt_router_access_log_mark_lost(
+     nxt_router_access_log_t *access_log);
+-static void nxt_router_access_log_count_lost(
+-    nxt_router_access_log_t *access_log);
+ static void nxt_router_access_log_lost(nxt_task_t *task,
+     nxt_router_access_log_t *access_log, const char *reason);
+ static void nxt_router_access_log_lost_warn(nxt_task_t *task,
+     nxt_router_access_log_t *access_log, const char *reason);
+-static nxt_int_t nxt_router_access_log_text(nxt_task_t *task,
+-    nxt_http_request_t *r, nxt_router_access_log_ctx_t *ctx, nxt_tstr_t *tstr);
+-static nxt_int_t nxt_router_access_log_json(nxt_task_t *task,
+-    nxt_http_request_t *r, nxt_router_access_log_ctx_t *ctx,
+-    nxt_router_access_log_format_t *format);
++static nxt_int_t nxt_router_access_log_sync(nxt_task_t *task,
++    nxt_http_request_t *r, nxt_router_access_log_t *access_log,
++    nxt_router_access_log_format_t *format,
++    const nxt_access_log_values_t *values);
++static nxt_int_t nxt_router_access_log_async(nxt_task_t *task,
++    nxt_http_request_t *r, nxt_router_access_log_t *access_log,
++    nxt_access_log_ring_t *ring, nxt_router_access_log_format_t *format,
++    const nxt_access_log_values_t *values);
+ static void nxt_router_access_log_ready(nxt_task_t *task,
+     nxt_port_recv_msg_t *msg, void *data);
+ static void nxt_router_access_log_error(nxt_task_t *task,
+@@ -103,6 +101,18 @@ static nxt_conf_map_t  nxt_router_access_log_conf[] = {
+         NXT_CONF_MAP_PTR,
+         offsetof(nxt_router_access_log_conf_t, expr),
+     },
++
++    {
++        nxt_string("buffer"),
++        NXT_CONF_MAP_SIZE,
++        offsetof(nxt_router_access_log_conf_t, buffer),
++    },
++
++    {
++        nxt_string("overflow"),
++        NXT_CONF_MAP_STR,
++        offsetof(nxt_router_access_log_conf_t, overflow),
++    },
+ };
+ 
+ 
+@@ -110,6 +120,7 @@ nxt_int_t
+ nxt_router_access_log_create(nxt_task_t *task, nxt_router_conf_t *rtcf,
+     nxt_conf_value_t *value)
+ {
++    size_t                        size;
+     nxt_int_t                     ret;
+     nxt_str_t                     str;
+     nxt_router_t                  *router;
+@@ -117,6 +128,7 @@ nxt_router_access_log_create(nxt_task_t *task, nxt_router_conf_t *rtcf,
+     nxt_router_access_log_conf_t  alcf;
+ 
+     nxt_memzero(&alcf, sizeof(nxt_router_access_log_conf_t));
++    alcf.buffer = NXT_ACCESS_LOG_BUFFER;
+ 
+     if (nxt_conf_type(value) == NXT_CONF_STRING) {
+         nxt_conf_get_string(value, &alcf.path);
+@@ -134,7 +146,16 @@ nxt_router_access_log_create(nxt_task_t *task, nxt_router_conf_t *rtcf,
+ 
+     router = nxt_router;
+ 
+-    access_log = nxt_router_access_log_get(task, router, &alcf.path);
++    if (alcf.buffer != 0) {
++        /* The offset in a ring is a mask of the position. */
++        for (size = 64 * 1024; size < alcf.buffer; size *= 2) { /* void */ }
++
++        alcf.buffer = size;
++    }
++
++    access_log = nxt_router_access_log_get(task, router, &alcf.path,
++                                    alcf.buffer,
++                                    nxt_str_eq(&alcf.overflow, "wait", 4));
+     if (nxt_slow_path(access_log == NULL)) {
+         return NXT_ERROR;
+     }
+@@ -165,17 +186,21 @@ nxt_router_access_log_create(nxt_task_t *task, nxt_router_conf_t *rtcf,
+  * looks at all live logs, not only at the current one.  Two objects for one
+  * file have two mutexes, and the records of the old and the new
+  * configuration interleave.  The match is on the path string, so two
+- * spellings of one file are two logs.  Only the router main thread adds a
+- * log.
++ * spellings of one file are two logs.  A change of the buffer settings makes
++ * a new log too: a whole record is one write in O_APPEND mode, and only a
++ * failed write of one log could be mixed with a record of the other.  Only
++ * the router main thread adds a log.
+  */
+ 
+ nxt_router_access_log_t *
+ nxt_router_access_log_get(nxt_task_t *task, nxt_router_t *router,
+-    nxt_str_t *path)
++    nxt_str_t *path, size_t buffer, nxt_bool_t wait)
+ {
+     nxt_queue_link_t         *lnk;
+     nxt_router_access_log_t  *access_log;
+ 
++    static uint64_t          id;
++
+     nxt_thread_spin_lock(&router->lock);
+ 
+     for (lnk = nxt_queue_first(&router->access_logs);
+@@ -184,7 +209,9 @@ nxt_router_access_log_get(nxt_task_t *task, nxt_router_t *router,
+     {
+         access_log = nxt_queue_link_data(lnk, nxt_router_access_log_t, link);
+ 
+-        if (nxt_strstr_eq(path, &access_log->path)) {
++        if (nxt_strstr_eq(path, &access_log->path)
++            && access_log->buffer == buffer && access_log->wait == wait)
++        {
+             access_log->count++;
+ 
+             nxt_thread_spin_unlock(&router->lock);
+@@ -195,7 +222,7 @@ nxt_router_access_log_get(nxt_task_t *task, nxt_router_t *router,
+ 
+     nxt_thread_spin_unlock(&router->lock);
+ 
+-    access_log = nxt_malloc(sizeof(nxt_router_access_log_t) + path->length);
++    access_log = nxt_zalloc(sizeof(nxt_router_access_log_t) + path->length);
+     if (access_log == NULL) {
+         nxt_alert(task, "failed to allocate access log structure");
+         return NULL;
+@@ -208,6 +235,10 @@ nxt_router_access_log_get(nxt_task_t *task, nxt_router_t *router,
+     access_log->lost = 0;
+     access_log->pending = 0;
+     access_log->torn = 0;
++    access_log->id = ++id;
++    access_log->buffer = buffer;
++    access_log->wait = wait;
++    access_log->new_fd = (nxt_atomic_uint_t) -1;
+ 
+     if (nxt_slow_path(nxt_thread_mutex_create(&access_log->mutex) != NXT_OK)) {
+         nxt_alert(task, "failed to create the access log mutex");
+@@ -235,87 +266,42 @@ static nxt_router_access_log_format_t *
+ nxt_router_access_log_format_create(nxt_task_t *task, nxt_router_conf_t *rtcf,
+     nxt_conf_value_t *value)
+ {
+-    uint32_t                        i, n, next;
+-    nxt_str_t                       name, str, *dst;
+-    nxt_conf_value_t                *cv;
+-    nxt_router_access_log_member_t  *member;
+-    nxt_router_access_log_format_t  *format;
++    uint32_t          i, n, next;
++    nxt_str_t         name, str;
++    nxt_conf_value_t  *cv;
+ 
+     static const nxt_str_t  default_format = nxt_string("$remote_addr - - "
+         "[$time_local] \"$request_line\" $status $body_bytes_sent "
+         "\"$header_referer\" \"$header_user_agent\"");
+ 
+-    format = nxt_mp_zalloc(rtcf->mem_pool,
+-                           sizeof(nxt_router_access_log_format_t));
+-    if (nxt_slow_path(format == NULL)) {
+-        return NULL;
+-    }
+-
+-    if (value != NULL) {
+-
+-        if (nxt_conf_type(value) == NXT_CONF_OBJECT) {
+-            n = nxt_conf_object_members_count(value);
+-
+-            member = nxt_mp_alloc(rtcf->mem_pool,
+-                                  n * sizeof(nxt_router_access_log_member_t));
+-            if (nxt_slow_path(member == NULL)) {
+-                return NULL;
+-            }
+-
+-            next = 0;
+-
+-            for (i = 0; i < n; i++) {
+-                cv = nxt_conf_next_object_member(value, &name, &next);
+-                if (cv == NULL) {
+-                    break;
+-                }
+-
+-                dst = nxt_str_dup(rtcf->mem_pool, &member[i].name, &name);
+-                if (nxt_slow_path(dst == NULL)) {
+-                    return NULL;
+-                }
+-
+-                nxt_conf_get_string(cv, &str);
+-
+-                nxt_router_access_log_warn(task, &name, &str);
+-
+-                member[i].tstr = nxt_tstr_compile(rtcf->tstr_state, &str,
+-                                                  NXT_TSTR_LOGGING);
+-                if (nxt_slow_path(member[i].tstr == NULL)) {
+-                    return NULL;
+-                }
+-            }
++    if (value == NULL) {
++        str = default_format;
+ 
+-            format->nmembers = n;
+-            format->member = member;
++        return nxt_access_log_plan_text(rtcf, &str);
++    }
+ 
+-            return format;
++    if (nxt_conf_type(value) == NXT_CONF_OBJECT) {
++        n = nxt_conf_object_members_count(value);
+ 
+-        } else {
+-            nxt_conf_get_string(value, &str);
++        for (i = 0, next = 0; i < n; i++) {
++            cv = nxt_conf_next_object_member(value, &name, &next);
++            nxt_conf_get_string(cv, &str);
+ 
+-            nxt_router_access_log_warn(task, NULL, &str);
++            nxt_router_access_log_warn(task, &name, &str);
+         }
+ 
+-    } else {
+-        str = default_format;
++        return nxt_access_log_plan_object(rtcf, value);
+     }
+ 
+-    /*
+-     * NXT_TSTR_ESCAPE is set here and not for the object format above: the
+-     * object format prints through nxt_conf_json_print(), which escapes what
+-     * it prints, and escaping twice would show the escape instead of the
+-     * value.
+-     */
++    nxt_conf_get_string(value, &str);
+ 
+-    format->tstr = nxt_tstr_compile(rtcf->tstr_state, &str,
+-                                    NXT_TSTR_LOGGING | NXT_TSTR_NEWLINE
+-                                    | NXT_TSTR_ESCAPE);
+-    if (nxt_slow_path(format->tstr == NULL)) {
+-        return NULL;
++    if (nxt_str_eq(&str, "json", 4)) {
++        return nxt_access_log_plan_semconv(rtcf);
+     }
+ 
+-    return format;
++    nxt_router_access_log_warn(task, NULL, &str);
++
++    return nxt_access_log_plan_text(rtcf, &str);
+ }
+ 
+ 
+@@ -376,32 +362,39 @@ static void
+ nxt_router_access_log_writer(nxt_task_t *task, nxt_http_request_t *r,
+     nxt_router_access_log_t *access_log, nxt_router_access_log_format_t *format)
+ {
+-    nxt_int_t                    ret;
+-    nxt_router_access_log_ctx_t  *ctx;
++    nxt_int_t                ret;
++    nxt_access_log_ring_t    *ring;
++    nxt_access_log_values_t  values;
+ 
+-    ctx = nxt_mp_get(r->mem_pool, sizeof(nxt_router_access_log_ctx_t));
+-    if (nxt_slow_path(ctx == NULL)) {
++    ret = nxt_access_log_collect(task, r, format, &values);
++
++    if (nxt_slow_path(ret != NXT_OK)) {
+         nxt_router_access_log_lost(task, access_log,
+-                                   "no memory for the record context");
++                                   "the record could not be built");
+         goto close;
+     }
+ 
+-    if (format->tstr != NULL) {
+-        ret = nxt_router_access_log_text(task, r, ctx, format->tstr);
++    ring = NULL;
++
++    if (nxt_fast_path(access_log->buffer != 0)) {
++        ring = nxt_access_log_ring_get(task, access_log);
++    }
++
++    if (nxt_fast_path(ring != NULL)) {
++        ret = nxt_router_access_log_async(task, r, access_log, ring, format,
++                                          &values);
++        if (nxt_slow_path(ret == NXT_AGAIN)) {
++            return;
++        }
+ 
+     } else {
+-        ret = nxt_router_access_log_json(task, r, ctx, format);
++        ret = nxt_router_access_log_sync(task, r, access_log, format, &values);
+     }
+ 
+     if (nxt_slow_path(ret != NXT_OK)) {
+-        nxt_router_access_log_lost(task, access_log,
+-                                   "the record could not be built");
+-        goto close;
++        nxt_router_access_log_lost(task, access_log, "no memory for the record");
+     }
+ 
+-    nxt_router_access_log_record(task, access_log, ctx->text.start,
+-                                 ctx->text.length);
+-
+ close:
+ 
+     /*
+@@ -414,6 +407,221 @@ nxt_router_access_log_writer(nxt_task_t *task, nxt_http_request_t *r,
+ }
+ 
+ 
++static nxt_int_t
++nxt_router_access_log_sync(nxt_task_t *task, nxt_http_request_t *r,
++    nxt_router_access_log_t *access_log, nxt_router_access_log_format_t *format,
++    const nxt_access_log_values_t *values)
++{
++    u_char  *p, *end;
++    u_char  buf[4096];
++
++    p = buf;
++
++    if (nxt_slow_path(values->bound > sizeof(buf))) {
++        p = nxt_mp_nget(r->mem_pool, values->bound);
++        if (nxt_slow_path(p == NULL)) {
++            return NXT_ERROR;
++        }
++    }
++
++    end = nxt_access_log_print(task, r, format, values, p);
++
++    nxt_router_access_log_record(task, access_log, p, end - p);
++
++    return NXT_OK;
++}
++
++
++static u_char *
++nxt_router_access_log_marker(nxt_task_t *task, nxt_access_log_ring_t *ring,
++    nxt_router_access_log_format_t *format, u_char *p)
++{
++    nxt_atomic_uint_t  lost;
++
++    lost = nxt_atomic_xchg(&ring->pending, 0);
++
++    /* The writer thread writes the marker itself when the ring is empty. */
++
++    if (lost == 0) {
++        return p;
++    }
++
++    return nxt_access_log_marker(task->thread,
++                                 nxt_access_log_plan_is_semconv(format), p,
++                                 lost);
++}
++
++
++static void
++nxt_router_access_log_ring_lost(nxt_access_log_ring_t *ring,
++    nxt_router_access_log_format_t *format)
++{
++    ring->semconv = nxt_access_log_plan_is_semconv(format);
++
++    (void) nxt_atomic_fetch_add(&ring->pending, 1);
++}
++
++
++/*
++ * The record is printed into the ring.  nxt_access_log_print() gets the bound
++ * and not the length, so near a full ring the record is printed aside first.
++ */
++
++static nxt_int_t
++nxt_router_access_log_async(nxt_task_t *task, nxt_http_request_t *r,
++    nxt_router_access_log_t *access_log, nxt_access_log_ring_t *ring,
++    nxt_router_access_log_format_t *format,
++    const nxt_access_log_values_t *values)
++{
++    size_t                        marker;
++    u_char                        *p, *start;
++    nxt_str_t                     text;
++    nxt_router_access_log_wait_t  *wait;
++
++    marker = (nxt_atomic_load(&ring->pending) != 0) ? NXT_ACCESS_LOG_MARKER_LEN
++                                                    : 0;
++
++    if (nxt_slow_path(!nxt_queue_is_empty(&ring->waiting))) {
++        /* Not before the requests that wait. */
++        start = NULL;
++
++    } else {
++        start = nxt_access_log_ring_reserve(ring, values->bound + marker);
++    }
++
++    if (nxt_fast_path(start != NULL)) {
++        p = start;
++
++        if (nxt_slow_path(marker != 0)) {
++            p = nxt_router_access_log_marker(task, ring, format, p);
++        }
++
++        p = nxt_access_log_print(task, r, format, values, p);
++
++        nxt_access_log_ring_commit(ring, p - start);
++
++        return NXT_OK;
++    }
++
++    text.start = nxt_mp_alloc(r->mem_pool, values->bound);
++    if (nxt_slow_path(text.start == NULL)) {
++        nxt_router_access_log_ring_lost(ring, format);
++        return NXT_ERROR;
++    }
++
++    p = nxt_access_log_print(task, r, format, values, text.start);
++    text.length = p - text.start;
++
++    if (nxt_queue_is_empty(&ring->waiting)) {
++        start = nxt_access_log_ring_reserve(ring, text.length + marker);
++
++        if (start != NULL) {
++            p = start;
++
++            if (marker != 0) {
++                p = nxt_router_access_log_marker(task, ring, format, p);
++            }
++
++            p = nxt_cpymem(p, text.start, text.length);
++
++            nxt_access_log_ring_commit(ring, p - start);
++
++            return NXT_OK;
++        }
++    }
++
++    if (!access_log->wait
++        || nxt_slow_path(text.length + marker > ring->size / 2))
++    {
++        nxt_router_access_log_ring_lost(ring, format);
++        nxt_router_access_log_lost(task, access_log, "the buffer is full");
++
++        return NXT_OK;
++    }
++
++    wait = nxt_mp_alloc(r->mem_pool, sizeof(nxt_router_access_log_wait_t));
++    if (nxt_slow_path(wait == NULL)) {
++        nxt_router_access_log_ring_lost(ring, format);
++        return NXT_ERROR;
++    }
++
++    /*
++     * Only this request waits, and with it its connection.  The engine goes
++     * on with the others until they come to the log too.
++     */
++
++    wait->request = r;
++    wait->text = text;
++    r->log_waits = 1;
++
++    nxt_queue_insert_tail(&ring->waiting, &wait->link);
++    nxt_atomic_store(&ring->nwaiting, nxt_atomic_load(&ring->nwaiting) + 1);
++
++    if (nxt_access_log_ring_wait(ring, text.length) == NXT_OK) {
++        nxt_router_access_log_resume(task, ring, NULL);
++    }
++
++    return NXT_AGAIN;
++}
++
++
++/* The writer thread has made space in the ring of this engine. */
++
++void
++nxt_router_access_log_resume(nxt_task_t *task, void *obj, void *data)
++{
++    u_char                        *p;
++    nxt_queue_t                   done;
++    nxt_queue_link_t              *link;
++    nxt_http_request_t            *r;
++    nxt_access_log_ring_t         *ring;
++    nxt_router_access_log_wait_t  *wait;
++
++    ring = obj;
++
++    nxt_queue_init(&done);
++
++    while (!nxt_queue_is_empty(&ring->waiting)) {
++        link = nxt_queue_first(&ring->waiting);
++        wait = nxt_queue_link_data(link, nxt_router_access_log_wait_t, link);
++
++        p = nxt_access_log_ring_reserve(ring, wait->text.length);
++
++        if (p == NULL) {
++            if (nxt_access_log_ring_wait(ring, wait->text.length)
++                == NXT_AGAIN)
++            {
++                break;
++            }
++
++            continue;
++        }
++
++        nxt_memcpy(p, wait->text.start, wait->text.length);
++        nxt_access_log_ring_commit(ring, wait->text.length);
++
++        nxt_queue_remove(link);
++        nxt_queue_insert_tail(&done, link);
++
++        nxt_atomic_store(&ring->nwaiting, nxt_atomic_load(&ring->nwaiting) - 1);
++    }
++
++    /* The last request can release the log, so the ring is not used here. */
++
++    while (!nxt_queue_is_empty(&done)) {
++        link = nxt_queue_first(&done);
++        nxt_queue_remove(link);
++
++        wait = nxt_queue_link_data(link, nxt_router_access_log_wait_t, link);
++        r = wait->request;
++
++        r->log_waits = 0;
++
++        nxt_http_request_close_handler(&r->task, r, r->proto.any);
++    }
++}
++
++
+ /*
+  * One critical section for the whole record: the repair of a torn line, the
+  * marker of the records lost before this one, and the record with its
+@@ -625,7 +833,7 @@ nxt_router_access_log_mark_lost(nxt_router_access_log_t *access_log)
+ }
+ 
+ 
+-static void
++void
+ nxt_router_access_log_count_lost(nxt_router_access_log_t *access_log)
+ {
+     nxt_thread_spin_lock(&access_log->lock);
+@@ -674,128 +882,6 @@ nxt_router_access_log_lost_warn(nxt_task_t *task,
+ }
+ 
+ 
+-static nxt_int_t
+-nxt_router_access_log_text(nxt_task_t *task, nxt_http_request_t *r,
+-    nxt_router_access_log_ctx_t *ctx, nxt_tstr_t *tstr)
+-{
+-    nxt_int_t          ret;
+-    nxt_router_conf_t  *rtcf;
+-
+-    if (nxt_tstr_is_const(tstr)) {
+-        nxt_tstr_str(tstr, &ctx->text);
+-
+-    } else {
+-        rtcf = r->conf->socket_conf->router_conf;
+-
+-        ret = nxt_tstr_query_init(&r->tstr_query, rtcf->tstr_state,
+-                                  &r->tstr_cache, r, r->mem_pool);
+-        if (nxt_slow_path(ret != NXT_OK)) {
+-            return NXT_ERROR;
+-        }
+-
+-        ret = nxt_tstr_query(task, r->tstr_query, tstr, &ctx->text);
+-        if (nxt_slow_path(ret != NXT_OK)) {
+-            return NXT_ERROR;
+-        }
+-    }
+-
+-    return NXT_OK;
+-}
+-
+-
+-static nxt_int_t
+-nxt_router_access_log_json(nxt_task_t *task, nxt_http_request_t *r,
+-    nxt_router_access_log_ctx_t *ctx, nxt_router_access_log_format_t *format)
+-{
+-    u_char                          *p;
+-    size_t                          size;
+-    nxt_int_t                       ret;
+-    nxt_str_t                       str;
+-    nxt_uint_t                      i;
+-    nxt_conf_value_t                *value;
+-    nxt_router_conf_t               *rtcf;
+-    nxt_router_access_log_member_t  *member;
+-
+-    rtcf = r->conf->socket_conf->router_conf;
+-
+-    value = nxt_conf_create_object(r->mem_pool, format->nmembers);
+-    if (nxt_slow_path(value == NULL)) {
+-        return NXT_ERROR;
+-    }
+-
+-    for (i = 0; i < format->nmembers; i++) {
+-        member = &format->member[i];
+-
+-        if (nxt_tstr_is_const(member->tstr)) {
+-            nxt_tstr_str(member->tstr, &str);
+-
+-        } else {
+-            ret = nxt_tstr_query_init(&r->tstr_query, rtcf->tstr_state,
+-                                      &r->tstr_cache, r, r->mem_pool);
+-            if (nxt_slow_path(ret != NXT_OK)) {
+-                return NXT_ERROR;
+-            }
+-
+-            ret = nxt_tstr_query(task, r->tstr_query, member->tstr, &str);
+-            if (nxt_slow_path(ret != NXT_OK)) {
+-                return NXT_ERROR;
+-            }
+-        }
+-
+-        /*
+-         * The value is whatever the variable resolved to, and for a request
+-         * header that is bytes the client chose: RFC 9110 Sect. 5.5 admits
+-         * obs-text, so 0x80-0xFF reach here unfiltered.  JSON text is UTF-8
+-         * (RFC 8259 Sect. 8.1), and nxt_conf_json_escape() escapes the quote
+-         * and the backslash but copies every other byte through -- so an
+-         * unencodable one leaves a record that is unforgeable and still
+-         * unreadable, which a strict consumer drops whole.
+-         *
+-         * Sanitize here rather than in the serializer.  The same serializer
+-         * writes state/conf.json and answers GET /config, where the bytes are
+-         * the operator's and have to round-trip exactly: a "share" path is
+-         * allowed to be non-UTF-8 on Linux, and rewriting one would point the
+-         * router at a different file after a restart.
+-         */
+-
+-        ret = nxt_utf8_sanitize(r->mem_pool, &str, &str);
+-        if (nxt_slow_path(ret != NXT_OK)) {
+-            return NXT_ERROR;
+-        }
+-
+-        nxt_conf_set_member_string(value, &member->name, &str, i);
+-    }
+-
+-    /*
+-     * The record and "\n".  nxt_conf_json_length() reports an unrepresentable
+-     * length as SIZE_MAX; nxt_size_add() refuses the addition rather than
+-     * wrapping, so the record never reaches nxt_mp_nget() with that size.
+-     * The record bound and the per-field cap are 1.38 decisions; 1.37.1
+-     * writes the record whole.
+-     */
+-
+-    if (nxt_slow_path(nxt_size_add(nxt_conf_json_length(value, NULL), 1, &size)
+-                      != 0))
+-    {
+-        return NXT_ERROR;
+-    }
+-
+-    p = nxt_mp_nget(r->mem_pool, size);
+-    if (nxt_slow_path(p == NULL)) {
+-        return NXT_ERROR;
+-    }
+-
+-    ctx->text.start = p;
+-
+-    p = nxt_conf_json_print(p, value, NULL);
+-    *p++ = '\n';
+-
+-    ctx->text.length = p - ctx->text.start;
+-
+-    return NXT_OK;
+-}
+-
+-
+ void
+ nxt_router_access_log_open(nxt_task_t *task, nxt_router_temp_conf_t *tmcf)
+ {
+@@ -914,16 +1000,30 @@ nxt_router_access_log_release(nxt_task_t *task, nxt_thread_spinlock_t *lock,
+ 
+     nxt_thread_spin_unlock(lock);
+ 
+-    if (access_log != NULL) {
++    if (access_log == NULL) {
++        return;
++    }
+ 
+-        nxt_thread_mutex_destroy(&access_log->mutex);
++    if (access_log->writer) {
++        /* The writer thread writes the last records and destroys the log. */
++        nxt_access_log_writer_close(access_log);
+ 
+-        if (access_log->fd != -1) {
+-            nxt_fd_close(access_log->fd);
+-        }
++    } else {
++        nxt_router_access_log_destroy(access_log);
++    }
++}
+ 
+-        nxt_free(access_log);
++
++void
++nxt_router_access_log_destroy(nxt_router_access_log_t *access_log)
++{
++    nxt_thread_mutex_destroy(&access_log->mutex);
++
++    if (access_log->fd != -1) {
++        nxt_fd_close(access_log->fd);
+     }
++
++    nxt_free(access_log);
+ }
+ 
+ 
+@@ -1073,6 +1173,15 @@ nxt_router_access_log_reopen_ready(nxt_task_t *task, nxt_port_recv_msg_t *msg,
+ 
+     /* Main has not opened the file of a new log yet: nothing to replace. */
+ 
++    if (access_log->writer) {
++        /* The writer thread takes the file: no wait for a write here. */
++
++        nxt_access_log_writer_reopen(access_log, msg->fd[0]);
++        msg->fd[0] = -1;
++
++        goto done;
++    }
++
+     if (access_log->fd != -1) {
+ 
+         /*
+@@ -1109,6 +1218,8 @@ nxt_router_access_log_reopen_ready(nxt_task_t *task, nxt_port_recv_msg_t *msg,
+     nxt_fd_close(msg->fd[0]);
+     msg->fd[0] = -1;
+ 
++done:
++
+     nxt_router_access_log_release(task, &nxt_router->lock, access_log);
+     nxt_mp_release(reopen->mem_pool);
+ }
+diff --git a/src/nxt_runtime.c b/src/nxt_runtime.c
+index f0096f6..4f02a17 100644
+--- a/src/nxt_runtime.c
++++ b/src/nxt_runtime.c
+@@ -10,6 +10,7 @@
+ #include <nxt_port.h>
+ #include <nxt_main_process.h>
+ #include <nxt_router.h>
++#include <nxt_access_log.h>
+ #include <nxt_regex.h>
+ #if (NXT_HAVE_OTEL)
+ #include <nxt_otel.h>
+@@ -710,6 +711,10 @@ nxt_runtime_exit(nxt_task_t *task, void *obj, void *data)
+     }
+ #endif
+ 
++    if (rt->type == NXT_PROCESS_ROUTER) {
++        nxt_access_log_writer_stop(task);
++    }
++
+     if (rt->type == NXT_PROCESS_MAIN) {
+         if (rt->pid_file != NULL) {
+             nxt_file_delete(rt->pid_file);
+diff --git a/src/nxt_thread_time.c b/src/nxt_thread_time.c
+index 51be4e8..49381c9 100644
+--- a/src/nxt_thread_time.c
++++ b/src/nxt_thread_time.c
+@@ -115,6 +115,36 @@ nxt_thread_realtime_update(nxt_thread_t *thr, nxt_monotonic_time_t *now)
+ }
+ 
+ 
++/*
++ * The milliseconds of the current second.  The cached real time is taken once
++ * a second, and "update" is the monotonic time of the next one, so the rest
++ * is a subtraction, not a system call.
++ */
++
++nxt_uint_t
++nxt_thread_realtime_msec(nxt_thread_t *thr)
++{
++    nxt_nsec_t            rest;
++    nxt_monotonic_time_t  *now;
++
++    now = &thr->time.now;
++
++    nxt_thread_realtime_update(thr, now);
++
++#if (NXT_DEBUG)
++
++    if (nxt_slow_path(thr->log->level == NXT_LOG_DEBUG || nxt_debug)) {
++        return now->realtime.nsec / 1000000;
++    }
++
++#endif
++
++    rest = now->update - now->monotonic;
++
++    return (rest < 1000000000) ? (1000000000 - 1 - rest) / 1000000 : 0;
++}
++
++
+ u_char *
+ nxt_thread_time_string(nxt_thread_t *thr, nxt_time_string_t *ts, u_char *buf)
+ {
+diff --git a/src/nxt_thread_time.h b/src/nxt_thread_time.h
+index 603bb64..8261187 100644
+--- a/src/nxt_thread_time.h
++++ b/src/nxt_thread_time.h
+@@ -65,6 +65,7 @@ NXT_EXPORT void nxt_thread_time_update(nxt_thread_t *thr);
+ void nxt_thread_time_free(nxt_thread_t *thr);
+ NXT_EXPORT nxt_time_t nxt_thread_time(nxt_thread_t *thr);
+ NXT_EXPORT nxt_realtime_t *nxt_thread_realtime(nxt_thread_t *thr);
++nxt_uint_t nxt_thread_realtime_msec(nxt_thread_t *thr);
+ NXT_EXPORT u_char *nxt_thread_time_string(nxt_thread_t *thr,
+     nxt_time_string_t *ts, u_char *buf);
+ 
+diff --git a/src/nxt_var.c b/src/nxt_var.c
+index 2a42c74..2531b5e 100644
+--- a/src/nxt_var.c
++++ b/src/nxt_var.c
+@@ -719,6 +719,31 @@ nxt_var_interpreter(nxt_task_t *task, nxt_tstr_state_t *state,
+ }
+ 
+ 
++/*
++ * For a caller that compiles a template itself, as the access log does.  The
++ * array of references can move while the configuration is read, so the caller
++ * keeps the handler and the index, not the pointer.
++ */
++
++nxt_var_ref_t *
++nxt_var_ref(nxt_tstr_state_t *state, nxt_str_t *name)
++{
++    return nxt_var_ref_get(state, name, NULL);
++}
++
++
++nxt_str_t *
++nxt_var_ref_value(nxt_task_t *task, nxt_tstr_state_t *state,
++    nxt_var_cache_t *cache, uint32_t index, void *ctx)
++{
++    nxt_var_ref_t  *ref;
++
++    ref = state->var_refs->elts;
++
++    return nxt_var_cache_value(task, state, cache, &ref[index], ctx);
++}
++
++
+ nxt_str_t *
+ nxt_var_get(nxt_task_t *task, nxt_tstr_state_t *state, nxt_var_cache_t *cache,
+     nxt_str_t *name, void *ctx)
+diff --git a/src/nxt_var.h b/src/nxt_var.h
+index eb1ab35..556e1ef 100644
+--- a/src/nxt_var.h
++++ b/src/nxt_var.h
+@@ -82,6 +82,10 @@ nxt_int_t nxt_var_interpreter(nxt_task_t *task, nxt_tstr_state_t *state,
+ nxt_str_t *nxt_var_get(nxt_task_t *task, nxt_tstr_state_t *state,
+     nxt_var_cache_t *cache, nxt_str_t *name, void *ctx);
+ 
++nxt_var_ref_t *nxt_var_ref(nxt_tstr_state_t *state, nxt_str_t *name);
++nxt_str_t *nxt_var_ref_value(nxt_task_t *task, nxt_tstr_state_t *state,
++    nxt_var_cache_t *cache, uint32_t index, void *ctx);
++
+ nxt_int_t nxt_http_unknown_var_ref(nxt_mp_t *mp, nxt_var_ref_t *ref,
+     nxt_str_t *name);
+ nxt_bool_t nxt_http_var_credential(const nxt_str_t *name);
+diff --git a/src/test/nxt_router_access_log_test.c b/src/test/nxt_router_access_log_test.c
+index 4400f5d..fa8045b 100644
+--- a/src/test/nxt_router_access_log_test.c
++++ b/src/test/nxt_router_access_log_test.c
+@@ -391,13 +391,13 @@ nxt_router_access_log_test_live(nxt_thread_t *thr, nxt_task_t *task,
+     nxt_str_set(&x, "x.log");
+     nxt_str_set(&y, "y.log");
+ 
+-    x1 = nxt_router_access_log_get(task, router, &x);
+-    y1 = nxt_router_access_log_get(task, router, &y);
++    x1 = nxt_router_access_log_get(task, router, &x, 0, 0);
++    y1 = nxt_router_access_log_get(task, router, &y, 0, 0);
+ 
+     /* Y is the current log; the old configuration still holds X. */
+     router->access_log = y1;
+ 
+-    x2 = nxt_router_access_log_get(task, router, &x);
++    x2 = nxt_router_access_log_get(task, router, &x, 0, 0);
+ 
+     ret = NXT_OK;
+ 

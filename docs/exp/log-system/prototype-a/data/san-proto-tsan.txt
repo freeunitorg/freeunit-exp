@@ -1,0 +1,194 @@
+==================
+WARNING: ThreadSanitizer: data race (pid=21)
+  Read of size 8 at 0x7214000000b0 by thread T3:
+    #0 nxt_conn_accept src/nxt_conn_accept.c:287 (unitd+0x399e4) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_epoll_conn_io_accept4 src/nxt_epoll_engine.c:1159 (unitd+0x9964c) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_conn_listen_handler src/nxt_conn_accept.c:159 (unitd+0x38fa5) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Previous write of size 8 at 0x7214000000b0 by main thread:
+    #0 nxt_router_conf_create src/nxt_router.c:4323 (unitd+0x62bdf) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_router_conf_start src/nxt_router.c:2291 (unitd+0x62bdf)
+    #2 nxt_router_conf_data_handler src/nxt_router.c:2246 (unitd+0x63368) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_gate_handler src/nxt_router.c:2137 (unitd+0x554a5) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_port_handler src/nxt_port.c:522 (unitd+0x26997) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_port_read_msg_process src/nxt_port_socket.c:3268 (unitd+0x1c0d8) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 nxt_port_read_handler src/nxt_port_socket.c:2300 (unitd+0x2228c) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Location is heap block of size 78 at 0x7214000000a0 allocated by main thread:
+    #0 malloc ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:665 (libtsan.so.2+0x54b3f) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_malloc src/nxt_malloc.c:35 (unitd+0x15608) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_zalloc src/nxt_malloc.c:54 (unitd+0x156ce) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_socket_conf src/nxt_router.c:5013 (unitd+0x62cfb) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_router_conf_create src/nxt_router.c:4197 (unitd+0x62cfb)
+    #5 nxt_router_conf_start src/nxt_router.c:2291 (unitd+0x62cfb)
+    #6 nxt_router_conf_data_handler src/nxt_router.c:2246 (unitd+0x63368) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_router_gate_handler src/nxt_router.c:2137 (unitd+0x554a5) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 nxt_port_handler src/nxt_port.c:522 (unitd+0x26997) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #9 nxt_port_read_msg_process src/nxt_port_socket.c:3268 (unitd+0x1c0d8) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #10 nxt_port_read_handler src/nxt_port_socket.c:2300 (unitd+0x2228c) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #11 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #12 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Thread T3 (tid=26, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_create src/nxt_thread.c:96 (unitd+0x33c83) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_router_thread_create src/nxt_router.c:6119 (unitd+0x607be) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_threads_create src/nxt_router.c:5976 (unitd+0x607be)
+    #4 nxt_router_conf_apply src/nxt_router.c:3159 (unitd+0x607be)
+    #5 nxt_router_conf_apply src/nxt_router.c:3066 (unitd+0x607be)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+SUMMARY: ThreadSanitizer: data race src/nxt_conn_accept.c:287 in nxt_conn_accept
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=21)
+  Read of size 8 at 0x7f32c343ef68 by thread T1:
+    #0 nxt_thread_realtime_update src/nxt_thread_time.c:109 (unitd+0x34794) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_thread_time src/nxt_thread_time.c:73 (unitd+0x34794)
+    #2 nxt_log_moderate_timer_handler src/nxt_log_moderation.c:86 (unitd+0x35bd0) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_timer_handler src/nxt_timer.c:351 (unitd+0x37797) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_timer_handler src/nxt_timer.c:331 (unitd+0x37797)
+    #5 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Previous write of size 8 at 0x7f32c343ef68 by main thread:
+    #0 nxt_monotonic_time src/nxt_time.c:119 (unitd+0x9fb80) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_thread_time_update src/nxt_thread_time.c:45 (unitd+0x34661) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_epoll_poll src/nxt_epoll_engine.c:1024 (unitd+0x9aa4a) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_event_engine_start src/nxt_event_engine.c:553 (unitd+0x36e96) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Location is TLS of main thread.
+
+  Thread T1 (tid=24, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_create src/nxt_thread.c:96 (unitd+0x33c83) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_router_thread_create src/nxt_router.c:6119 (unitd+0x607be) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_threads_create src/nxt_router.c:5976 (unitd+0x607be)
+    #4 nxt_router_conf_apply src/nxt_router.c:3159 (unitd+0x607be)
+    #5 nxt_router_conf_apply src/nxt_router.c:3066 (unitd+0x607be)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+SUMMARY: ThreadSanitizer: data race src/nxt_thread_time.c:109 in nxt_thread_realtime_update
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=21)
+  Read of size 8 at 0x7f32c343ef70 by main thread (mutexes: write M0):
+    #0 nxt_thread_realtime_update src/nxt_thread_time.c:109 (unitd+0x34b50) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_thread_time_string src/nxt_thread_time.c:174 (unitd+0x34b50)
+    #2 nxt_log_time_handler src/nxt_app_log.c:38 (unitd+0x3cab6) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_access_log_writer_stop src/nxt_access_log_writer.c:414 (unitd+0x6e760) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_runtime_exit src/nxt_runtime.c:715 (unitd+0x40801) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_runtime_exit src/nxt_runtime.c:688 (unitd+0x40801)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Previous write of size 8 at 0x7f32c343ef70 by thread T1:
+    #0 nxt_thread_realtime_update src/nxt_thread_time.c:113 (unitd+0x347fe) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_thread_realtime_update src/nxt_thread_time.c:89 (unitd+0x347fe)
+    #2 nxt_thread_time src/nxt_thread_time.c:73 (unitd+0x347fe)
+    #3 nxt_log_moderate_timer_handler src/nxt_log_moderation.c:86 (unitd+0x35bd0) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_timer_handler src/nxt_timer.c:351 (unitd+0x37797) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_timer_handler src/nxt_timer.c:331 (unitd+0x37797)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Location is TLS of main thread.
+
+  Mutex M0 (0x558c710d49c0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1341 (libtsan.so.2+0x59a13) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_mutex_lock src/nxt_thread_mutex.c:137 (unitd+0x342de) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_access_log_ring_get src/nxt_access_log_writer.c:105 (unitd+0x6d933) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_access_log_writer src/nxt_router_access_log.c:380 (unitd+0x68c6a) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_http_request_close_handler src/nxt_http_request.c:1293 (unitd+0x7be8e) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_http_request_done src/nxt_http_request.c:1239 (unitd+0x7becf) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Thread T1 (tid=24, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_create src/nxt_thread.c:96 (unitd+0x33c83) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_router_thread_create src/nxt_router.c:6119 (unitd+0x607be) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_threads_create src/nxt_router.c:5976 (unitd+0x607be)
+    #4 nxt_router_conf_apply src/nxt_router.c:3159 (unitd+0x607be)
+    #5 nxt_router_conf_apply src/nxt_router.c:3066 (unitd+0x607be)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+SUMMARY: ThreadSanitizer: data race src/nxt_thread_time.c:109 in nxt_thread_realtime_update
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=21)
+  Read of size 8 at 0x7f32c343ef58 by main thread (mutexes: write M0):
+    #0 nxt_thread_time_string src/nxt_thread_time.c:177 (unitd+0x34aa4) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_log_time_handler src/nxt_app_log.c:38 (unitd+0x3cab6) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_access_log_writer_stop src/nxt_access_log_writer.c:414 (unitd+0x6e760) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_runtime_exit src/nxt_runtime.c:715 (unitd+0x40801) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_runtime_exit src/nxt_runtime.c:688 (unitd+0x40801)
+    #5 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Previous write of size 8 at 0x7f32c343ef58 by thread T1:
+    #0 nxt_realtime src/nxt_time.c:31 (unitd+0x9fade) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #1 nxt_thread_realtime_update src/nxt_thread_time.c:110 (unitd+0x347dd) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_thread_realtime_update src/nxt_thread_time.c:89 (unitd+0x347dd)
+    #3 nxt_thread_time src/nxt_thread_time.c:73 (unitd+0x347dd)
+    #4 nxt_log_moderate_timer_handler src/nxt_log_moderation.c:86 (unitd+0x35bd0) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_timer_handler src/nxt_timer.c:351 (unitd+0x37797) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 nxt_timer_handler src/nxt_timer.c:331 (unitd+0x37797)
+    #7 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #9 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Location is TLS of main thread.
+
+  Mutex M0 (0x558c710d49c0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1341 (libtsan.so.2+0x59a13) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_mutex_lock src/nxt_thread_mutex.c:137 (unitd+0x342de) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_access_log_ring_get src/nxt_access_log_writer.c:105 (unitd+0x6d933) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_access_log_writer src/nxt_router_access_log.c:380 (unitd+0x68c6a) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #4 nxt_http_request_close_handler src/nxt_http_request.c:1293 (unitd+0x7be8e) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_http_request_done src/nxt_http_request.c:1239 (unitd+0x7becf) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+  Thread T1 (tid=24, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_create src/nxt_thread.c:96 (unitd+0x33c83) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_router_thread_create src/nxt_router.c:6119 (unitd+0x607be) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_router_threads_create src/nxt_router.c:5976 (unitd+0x607be)
+    #4 nxt_router_conf_apply src/nxt_router.c:3159 (unitd+0x607be)
+    #5 nxt_router_conf_apply src/nxt_router.c:3066 (unitd+0x607be)
+    #6 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 main src/nxt_main.c:35 (unitd+0x13e04) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+SUMMARY: ThreadSanitizer: data race src/nxt_thread_time.c:177 in nxt_thread_time_string
+==================
+==================
+WARNING: ThreadSanitizer: thread leak (pid=21)
+  Thread T5 (tid=34, finished) created by thread T3 at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 nxt_thread_create src/nxt_thread.c:96 (unitd+0x33c83) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #2 nxt_access_log_thread_start src/nxt_access_log_writer.c:461 (unitd+0x6dd88) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #3 nxt_access_log_ring_get src/nxt_access_log_writer.c:127 (unitd+0x6dd88)
+    #4 nxt_router_access_log_writer src/nxt_router_access_log.c:380 (unitd+0x68c6a) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #5 nxt_http_request_close_handler src/nxt_http_request.c:1293 (unitd+0x7be8e) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #6 nxt_http_request_done src/nxt_http_request.c:1239 (unitd+0x7becf) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #7 nxt_event_engine_start src/nxt_event_engine.c:546 (unitd+0x36e2b) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #8 nxt_router_thread_start src/nxt_router.c:6316 (unitd+0x52532) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+    #9 nxt_thread_trampoline src/nxt_thread.c:137 (unitd+0x33ed7) (BuildId: 782fd9db7cc7dd41bb7d34be4065326a7d61290e)
+
+SUMMARY: ThreadSanitizer: thread leak src/nxt_thread.c:96 in nxt_thread_create
+==================
+ThreadSanitizer: reported 5 warnings
