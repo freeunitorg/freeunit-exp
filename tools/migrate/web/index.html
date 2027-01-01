@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nginx to FreeUnit</title>
+<meta name="claude:search" content="A converter page that turns an nginx server block and a php-fpm pool file into a FreeUnit JSON config. Paste or pick a sample, press Convert, copy the JSON and read the list of directives that were not converted, with line numbers. A config migration tool, like a web-based nginx to Unit translator.">
+<meta name="description" content="Convert an nginx server block and a php-fpm pool to a FreeUnit JSON config. Runs in your browser.">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --fg: #1d1d1b;
+  --muted: #5b5b57;
+  --border: #d6d6d0;
+  --accent: #1f5fae;
+  --accent-fg: #ffffff;
+  --accent-soft: #e5eefa;
+  --warn: #8a4b00;
+  --warn-soft: #fdf1e1;
+  --error: #a3221a;
+  --error-soft: #fbe7e5;
+  --ok: #1d6b38;
+  --ok-soft: #e4f4e9;
+  --code-bg: #f0f0ec;
+  --focus: #1f5fae;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #161615;
+    --surface: #1f1f1d;
+    --fg: #ecece8;
+    --muted: #a9a9a2;
+    --border: #3a3a36;
+    --accent: #7fb0ef;
+    --accent-fg: #0d1a2b;
+    --accent-soft: #1d2a3b;
+    --warn: #f0b46a;
+    --warn-soft: #33271a;
+    --error: #f29b93;
+    --error-soft: #3a1f1c;
+    --ok: #86d3a0;
+    --ok-soft: #1b3123;
+    --code-bg: #262624;
+    --focus: #7fb0ef;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161615;
+  --surface: #1f1f1d;
+  --fg: #ecece8;
+  --muted: #a9a9a2;
+  --border: #3a3a36;
+  --accent: #7fb0ef;
+  --accent-fg: #0d1a2b;
+  --accent-soft: #1d2a3b;
+  --warn: #f0b46a;
+  --warn-soft: #33271a;
+  --error: #f29b93;
+  --error-soft: #3a1f1c;
+  --ok: #86d3a0;
+  --ok-soft: #1b3123;
+  --code-bg: #262624;
+  --focus: #7fb0ef;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-x: hidden;
+}
+main, header, footer {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+header { padding-top: 1.5rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; }
+h2 { font-size: 1.2rem; margin: 0 0 .5rem; }
+p { margin: 0 0 .75rem; max-width: 46rem; }
+a { color: var(--accent); }
+code, pre, textarea, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .875rem; }
+.muted { color: var(--muted); }
+.privacy {
+  display: inline-block;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-radius: 6px;
+  padding: .25rem .6rem;
+  font-size: .9rem;
+}
+
+section.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  margin: 1rem 0;
+  min-width: 0;
+}
+.inputs { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+@media (min-width: 60rem) { .inputs { grid-template-columns: 1fr 1fr; } }
+.field { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+label { font-weight: 600; }
+.hint { font-weight: 400; color: var(--muted); font-size: .9rem; }
+textarea {
+  width: 100%;
+  min-height: 18rem;
+  resize: vertical;
+  padding: .6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  white-space: pre;
+  overflow: auto;
+  tab-size: 4;
+}
+select, input[type="text"], input[type="number"] {
+  width: 100%;
+  max-width: 100%;
+  padding: .45rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.options { display: grid; gap: .75rem; grid-template-columns: 1fr; margin-top: .75rem; }
+@media (min-width: 40rem) { .options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 60rem) { .options { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+details > summary { cursor: pointer; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: 1rem; }
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: .5rem 1rem;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+  cursor: pointer;
+}
+button.secondary { background: transparent; color: var(--accent); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.status { margin: 0; padding: .6rem .8rem; border-radius: 6px; }
+.status.ok { background: var(--ok-soft); color: var(--ok); }
+.status.warn { background: var(--warn-soft); color: var(--warn); }
+.status.error { background: var(--error-soft); color: var(--error); }
+.out-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+pre {
+  margin: 0;
+  padding: .75rem;
+  background: var(--code-bg);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 36rem;
+  max-width: 100%;
+}
+ol.items { margin: 0; padding: 0; list-style: none; }
+ol.items li { border-top: 1px solid var(--border); padding: .6rem 0; min-width: 0; }
+ol.items li:first-child { border-top: 0; }
+.where { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .875rem; }
+.directive {
+  display: block;
+  background: var(--code-bg);
+  padding: .2rem .4rem;
+  border-radius: 4px;
+  margin: .25rem 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+.reason { margin: 0; }
+footer { padding-bottom: 2rem; font-size: .9rem; color: var(--muted); }
+footer ul { padding-left: 1.2rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>nginx + php-fpm to FreeUnit</h1>
+  <p>Paste one nginx <code>server { }</code> block and one php-fpm pool file. The converter writes a FreeUnit JSON config and lists every directive it did not convert, with its line number. It never guesses silently: check each listed item by hand, then test the config with a real <code>unitd</code>.</p>
+  <p class="privacy">Nothing leaves your browser. The conversion runs in this page.</p>
+</header>
+
+<main>
+  <section class="card" aria-labelledby="in-title">
+    <h2 id="in-title">Input</h2>
+    <div class="field">
+      <label for="sample">Load a sample</label>
+      <select id="sample"></select>
+    </div>
+    <div class="inputs" style="margin-top: 1rem">
+      <div class="field">
+        <label for="nginx">nginx server block <span class="hint">(required)</span></label>
+        <textarea id="nginx" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+      </div>
+      <div class="field">
+        <label for="fpm">php-fpm pool file <span class="hint">(optional)</span></label>
+        <textarea id="fpm" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+      </div>
+    </div>
+    <details style="margin-top: 1rem">
+      <summary>Options</summary>
+      <div class="options">
+        <div class="field">
+          <label for="appName">Application name</label>
+          <input id="appName" type="text" value="drupal" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="profile">Profile <span class="hint">(adds recipe rules)</span></label>
+          <select id="profile">
+            <option value="" selected>None</option>
+            <option value="drupal">Drupal (how-to entry points and deny list)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="root">Document root <span class="hint">(replaces nginx root)</span></label>
+          <input id="root" type="text" placeholder="/path/to/app/web" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="denyStatus">Status for <code>deny all</code></label>
+          <select id="denyStatus">
+            <option value="404" selected>404 (default, as the Drupal recipe)</option>
+            <option value="403">403 (as nginx)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="phpIni">php.ini file <span class="hint">(options.file)</span></label>
+          <input id="phpIni" type="text" placeholder="/etc/php/8.4/fpm/php.ini" autocomplete="off">
+        </div>
+      </div>
+    </details>
+    <div class="actions">
+      <button id="convert" type="button">Convert</button>
+      <span class="muted" id="version"></span>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="out-title">
+    <h2 id="out-title">Result</h2>
+    <p id="status" class="status" role="status" aria-live="polite">Press Convert.</p>
+  </section>
+
+  <section class="card" aria-labelledby="json-title">
+    <div class="out-head">
+      <h2 id="json-title" style="margin: 0">FreeUnit config</h2>
+      <button id="copy" type="button" class="secondary">Copy JSON</button>
+    </div>
+    <pre id="json" tabindex="0" aria-label="FreeUnit config JSON"></pre>
+    <p class="muted" style="margin-top: .75rem">To check it, PUT it to a throwaway FreeUnit with the PHP module: <code>curl -X PUT --data-binary @config.json --unix-socket CONTROL.sock http://localhost/config</code>. An error names the JSON path in <code>location.path</code>.</p>
+  </section>
+
+  <section class="card" aria-labelledby="nc-title">
+    <h2 id="nc-title">Not converted <span id="nc-count" class="muted"></span></h2>
+    <ol id="nc" class="items"></ol>
+  </section>
+
+  <section class="card" aria-labelledby="notes-title">
+    <details>
+      <summary id="notes-title">Notes <span id="notes-count" class="muted"></span></summary>
+      <p class="muted" style="margin-top: .5rem">What the converter wrote and why, and the route order it chose.</p>
+      <ol id="notes" class="items"></ol>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <p>Converter v0 for FreeUnit, Apache License 2.0. The same code runs as a command-line tool (<code>bin/nginx2freeunit.mjs</code>).</p>
+  <p>Samples and their licences:</p>
+  <ul id="credits"></ul>
+</footer>
+
+<script type="module">
+import { convert, VERSION } from './lib/index.js';
+import { SAMPLES } from './lib/samples.js';
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  sample: $('sample'), nginx: $('nginx'), fpm: $('fpm'), appName: $('appName'), profile: $('profile'),
+  root: $('root'), denyStatus: $('denyStatus'), phpIni: $('phpIni'),
+  convert: $('convert'), status: $('status'), json: $('json'), copy: $('copy'),
+  nc: $('nc'), ncCount: $('nc-count'), notes: $('notes'), notesCount: $('notes-count'),
+};
+let names = { nginx: 'nginx', fpm: 'php-fpm' };
+
+$('version').textContent = `v${VERSION}`;
+
+for (const s of SAMPLES) {
+  els.sample.append(new Option(s.label, s.id));
+  const li = document.createElement('li');
+  li.textContent = `${s.label}: ${s.credit}`;
+  $('credits').append(li);
+}
+els.sample.append(new Option('Empty: paste your own', ''));
+
+function loadSample(id) {
+  const s = SAMPLES.find((x) => x.id === id);
+  if (!s) {
+    els.nginx.value = '';
+    els.fpm.value = '';
+    els.profile.value = '';
+    names = { nginx: 'nginx', fpm: 'php-fpm' };
+    return;
+  }
+  els.nginx.value = s.nginx;
+  els.fpm.value = s.fpm;
+  els.appName.value = s.options.appName || 'drupal';
+  els.profile.value = s.options.profile || '';
+  names = { nginx: s.nginxName, fpm: s.fpmName };
+}
+
+function where(item) {
+  return item.line ? `${item.source}:${item.line}` : (item.source || 'general');
+}
+
+function renderList(list, target, render) {
+  target.replaceChildren();
+  for (const item of list) {
+    const li = document.createElement('li');
+    render(item, li);
+    target.append(li);
+  }
+}
+
+function run() {
+  const options = {
+    appName: els.appName.value.trim() || 'drupal',
+    profile: els.profile.value || null,
+    denyStatus: Number(els.denyStatus.value),
+    nginxName: names.nginx,
+    fpmName: names.fpm,
+  };
+  if (els.root.value.trim()) options.root = els.root.value.trim();
+  if (els.phpIni.value.trim()) options.phpIni = els.phpIni.value.trim();
+
+  let res;
+  try {
+    res = convert({ nginx: els.nginx.value, fpm: els.fpm.value, options });
+  } catch (e) {
+    res = { config: null, notConverted: [], notes: [], errors: [{ source: '', line: 0, message: `Internal error: ${e.message}` }] };
+  }
+
+  if (res.errors.length) {
+    els.status.className = 'status error';
+    els.status.textContent = `Not converted: ${res.errors.map((e) => (e.line ? `${e.source} line ${e.line}: ` : '') + e.message).join(' ')}`;
+    els.json.textContent = '';
+  } else {
+    const n = res.notConverted.length;
+    const prof = options.profile ? ` Profile ${options.profile} is on: its changes are in the notes.` : '';
+    els.status.className = n ? 'status warn' : 'status ok';
+    els.status.textContent = (n
+      ? `Converted. ${n} ${n === 1 ? 'item was' : 'items were'} not converted: check ${n === 1 ? 'it' : 'each one'} by hand (list below).`
+      : 'Converted. Nothing was left over. Read the notes, then test the config with a real unitd.') + prof;
+    els.json.textContent = JSON.stringify(res.config, null, 4);
+  }
+
+  els.ncCount.textContent = `(${res.notConverted.length})`;
+  renderList(res.notConverted, els.nc, (item, li) => {
+    const w = document.createElement('div');
+    w.className = 'where';
+    w.textContent = where(item);
+    const d = document.createElement('code');
+    d.className = 'directive';
+    d.textContent = item.directive;
+    const r = document.createElement('p');
+    r.className = 'reason';
+    r.textContent = item.reason;
+    li.append(w, d, r);
+  });
+  if (!res.notConverted.length) {
+    const li = document.createElement('li');
+    li.textContent = 'Nothing.';
+    els.nc.append(li);
+  }
+
+  els.notesCount.textContent = `(${res.notes.length})`;
+  renderList(res.notes, els.notes, (item, li) => {
+    const w = document.createElement('div');
+    w.className = 'where';
+    w.textContent = where(item);
+    const t = document.createElement('p');
+    t.className = 'reason';
+    t.textContent = item.text;
+    li.append(w, t);
+  });
+}
+
+els.sample.addEventListener('change', () => { loadSample(els.sample.value); run(); });
+els.convert.addEventListener('click', run);
+for (const ta of [els.nginx, els.fpm]) {
+  ta.addEventListener('input', () => {
+    if (ta === els.nginx) names.nginx = 'nginx';
+    else names.fpm = 'php-fpm';
+  });
+}
+
+els.copy.addEventListener('click', async () => {
+  const text = els.json.textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    els.copy.textContent = 'Copied';
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(els.json);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    els.copy.textContent = 'Selected: press Ctrl+C';
+  }
+  setTimeout(() => { els.copy.textContent = 'Copy JSON'; }, 2000);
+});
+
+loadSample(SAMPLES[0].id);
+run();
+</script>
+</body>
+</html>

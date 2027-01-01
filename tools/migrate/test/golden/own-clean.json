@@ -1,0 +1,53 @@
+{
+  "config": {
+    "listeners": {
+      "*:8080": {
+        "pass": "routes"
+      }
+    },
+    "routes": [
+      {
+        "match": {
+          "uri": "~\\.php$"
+        },
+        "action": {
+          "pass": "applications/drupal/direct"
+        }
+      },
+      {
+        "action": {
+          "share": "/srv/site/web$uri",
+          "fallback": {
+            "pass": "applications/drupal/index"
+          }
+        }
+      }
+    ],
+    "applications": {
+      "drupal": {
+        "type": "php",
+        "processes": 4,
+        "targets": {
+          "direct": {
+            "root": "/srv/site/web/"
+          },
+          "index": {
+            "root": "/srv/site/web/",
+            "script": "index.php"
+          }
+        },
+        "options": {
+          "admin": {
+            "memory_limit": "128M"
+          }
+        }
+      }
+    },
+    "settings": {
+      "http": {
+        "max_body_size": 16777216
+      }
+    }
+  },
+  "notConverted": []
+}
