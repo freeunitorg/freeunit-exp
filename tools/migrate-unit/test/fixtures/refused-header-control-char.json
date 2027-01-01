@@ -1,0 +1,17 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes"
+        }
+    },
+    "routes": [
+        {
+            "action": {
+                "return": 200,
+                "response_headers": {
+                    "X-Note": "a\nb"
+                }
+            }
+        }
+    ]
+}

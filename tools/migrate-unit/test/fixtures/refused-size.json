@@ -1,0 +1,19 @@
+{
+    "listeners": {
+        "127.0.0.1:18080": {
+            "pass": "routes"
+        }
+    },
+    "routes": [
+        {
+            "action": {
+                "return": 200
+            }
+        }
+    ],
+    "settings": {
+        "http": {
+            "max_body_size": -1
+        }
+    }
+}
