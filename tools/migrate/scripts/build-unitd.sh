@@ -17,7 +17,11 @@ work="$here/scratch/build"
 rm -rf "$work"
 mkdir -p "$work"
 # Copy the tree without .git; the build writes into the copy only.
-(cd "$src" && tar --exclude=.git -cf - .) | (cd "$work" && tar -xf -)
+# When the source is the freeunit-exp checkout that holds this tool, the
+# copy goes into the tree itself.  So leave out ./tools/migrate/scratch,
+# or the copy copies itself and does not stop.
+(cd "$src" && tar --exclude=./.git --exclude=./tools/migrate/scratch -cf - .) |
+    (cd "$work" && tar -xf -)
 
 cd "$work"
 ./configure --no-ipv6 --modulesdir="$work/build/lib/unit/modules" > configure.log 2>&1

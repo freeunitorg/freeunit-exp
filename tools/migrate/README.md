@@ -345,6 +345,15 @@ among the available application modules.`
 socket path `c.sock`. An absolute socket path longer than about 100 bytes
 fails with `bind(...) failed (22: Invalid argument)`.
 
+In a freeunit-exp checkout, `PATH/TO/freeunit` can be `../..`: the copy
+leaves out `tools/migrate/scratch`. CI does the same steps in
+`.github/workflows/migrate-tools.yml` on each pull request that changes
+`tools/migrate/` or the config validator.
+
+`validate-fixtures.sh` puts a small `index.php` in `scratch/www`. Without
+it, an application with `"script"` does not start: the PUT answers 500,
+and the `unitd` log says `script realpath(...) failed`.
+
 ### In a FreeUnit PHP image
 
 The images have `curl` and the PHP module. The socket is
